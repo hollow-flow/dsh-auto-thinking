@@ -10,7 +10,7 @@ import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
 import { adaptHttpRequest, detectOpenAIChatDialect } from '../src/provider-adapters.mjs'
 import { runLiveKvProbe } from '../src/kv-probe-core.mjs'
 import { createProxyServer } from '../src/standalone-proxy.mjs'
-import { registerAutoEffortProviders } from '../dsh/index.js'
+import { registerAutoEffortProviders, KV_INPLACE_SYMBOL } from '../dsh/index.js'
 
 const tests = []
 function test(name, fn) {
@@ -305,7 +305,7 @@ test('[R5/F6] DSH plugin: 120k-char options.system enters large-context KV prote
     listModels: async () => [{ id: 'm', name: 'M' }],
     resolveModelInfo: async () => upstreamInfo,
   }
-  const dispose = registerAutoEffortProviders({ llm }, { configDir: 'C:/nonexistent-kv-review' })
+  const dispose = registerAutoEffortProviders({ llm }, { configDir: 'C:/nonexistent-kv-review', mode: 'sibling' })
   await dispose.sweep()
 
   const bigSystem = 'S'.repeat(120000)
@@ -581,7 +581,7 @@ test('[Y1/Y2/Y3/Y4] DSH plugin preserves outer via, returns pure LlmProviderInfo
     on: (ev, fn) => listeners.set(ev, fn),
   }
 
-  const dispose = registerAutoEffortProviders(ctx, { configDir: 'C:/nonexistent-kv', sweepDebounceMs: 0 })
+  const dispose = registerAutoEffortProviders(ctx, { configDir: 'C:/nonexistent-kv', mode: 'sibling', sweepDebounceMs: 0 })
   await dispose.sweep()
 
   // Y2: providerInfo returns only { id, name }
@@ -820,7 +820,7 @@ test('[DSH-Live-Catch] Late-mounting provider returning empty listModels on init
     },
   }
   const ctx = { llm, on: (ev, fn) => listeners.set(ev, fn) }
-  const dispose = registerAutoEffortProviders(ctx, { configDir: null, sweepDebounceMs: 0 })
+  const dispose = registerAutoEffortProviders(ctx, { configDir: null, mode: 'sibling', sweepDebounceMs: 0 })
   await dispose.sweep()
   assert.equal(adapters.has('workbuddy-auto'), false, 'should not wrap while listModels is empty')
 
@@ -1212,6 +1212,515 @@ test('[DS-Final #6] HTTP loopback ?kvAuto=1 opts in & strips kvAuto from upstrea
     proxy.close()
     upstream.close()
   }
+})
+
+// ============================================================================
+// v3.1.0 In-Place Mode Tests (Zero Duplicate Provider Groups, Native Replay)
+// ============================================================================
+test('[v3.1 In-Place] injects Auto (KV-Aware) directly into existing & late-mounted providers with ZERO duplicate groups', async () => {
+  const adapters = new Map()
+  const streamCalls = []
+  const llm = {
+    adapters,
+    listProviders: () => [...adapters.keys()].map((id) => ({ id, name: id })),
+    registerAdapter(providers, adapter) {
+      for (const p of providers) adapters.set(p, { adapter })
+      return () => {
+        for (const p of providers) adapters.delete(p)
+      }
+    },
+  }
+
+  // Existing adapter mounted BEFORE plugin loads (own prepareCall like dsh-llm-pi-ai!)
+  const piAiModels = {
+    workbuddy: {
+      'deepseek-v4.1-flash': {
+        provider: 'workbuddy',
+        id: 'deepseek-v4.1-flash',
+        name: 'DeepSeek V4.1 Flash (WorkBuddy)',
+        reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+      },
+      'hy4-preview': {
+        provider: 'workbuddy',
+        id: 'hy4-preview',
+        name: 'HY4 Preview',
+        reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' },
+      },
+    },
+    excluded: {
+      'm-ex': {
+        provider: 'excluded',
+        id: 'm-ex',
+        name: 'Excluded',
+        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+      },
+    },
+  }
+  const sharedPiAiAdapter = {
+    async resolveModel(provider, model) {
+      return piAiModels[provider][model]
+    },
+    async prepareCall(provider, model) {
+      return {
+        model: piAiModels[provider][model],
+        stream: async function* (opts) {
+          streamCalls.push(opts)
+          yield { type: 'text-delta', text: 'ok' }
+        },
+      }
+    },
+    async *stream(opts) {
+      streamCalls.push(opts)
+      yield { type: 'text-delta', text: 'ok' }
+    },
+  }
+  llm.registerAdapter(['workbuddy', 'excluded'], sharedPiAiAdapter)
+
+  // Mount plugin in DEFAULT mode ('inplace') with excludeProviders: ['excluded']
+  const emittedEvents = []
+  const ctx = {
+    llm: Object.assign(llm, {
+      emitAdaptersUpdated: () => emittedEvents.push('adapters-updated'),
+    }),
+    emit: (ev, arg) => emittedEvents.push(`${ev}:${arg}`),
+  }
+  const dispose = registerAutoEffortProviders(ctx, { configDir: null, excludeProviders: ['excluded'] })
+  await dispose.sweep()
+
+  // 1. ZERO duplicate provider groups!
+  assert.deepEqual(llm.listProviders().map((p) => p.id), ['workbuddy', 'excluded'])
+  assert.equal(sharedPiAiAdapter[KV_INPLACE_SYMBOL], true)
+  assert.ok(emittedEvents.includes('llm/models-updated:workbuddy'))
+
+  // 2. workbuddy routable model gets Auto (KV-Aware) at index 0 WITHOUT overwriting original defaultEffort (undefined -> keeps Provider Default!)
+  const wbInfo = await sharedPiAiAdapter.resolveModel('workbuddy', 'deepseek-v4.1-flash')
+  assert.equal(wbInfo.reasoning.efforts[0].id, 'auto')
+  assert.equal(wbInfo.reasoning.efforts[0].name, 'Auto (KV-Aware)')
+  assert.equal(wbInfo.reasoning.defaultEffort, undefined, 'In-Place default MUST preserve original defaultEffort (zero silent hijacking)!')
+  assert.deepEqual(wbInfo.reasoning.efforts.map((e) => e.id), ['auto', 'off', 'low', 'high', 'max'])
+
+  // 3. 1-effort model (hy4-preview) untouched!
+  const hyInfo = await sharedPiAiAdapter.resolveModel('workbuddy', 'hy4-preview')
+  assert.deepEqual(hyInfo.reasoning.efforts.map((e) => e.id), ['high'])
+
+  // 4. Excluded provider on the SAME shared adapter instance is untouched!
+  const exInfo = await sharedPiAiAdapter.resolveModel('excluded', 'm-ex')
+  assert.deepEqual(exInfo.reasoning.efforts.map((e) => e.id), ['low', 'high'])
+
+  // 5. prepareCall + frozen options: Auto routes, Manual & Provider-Default (undefined) pass verbatim, purpose bypasses without 'auto'
+  const prep = await sharedPiAiAdapter.prepareCall('workbuddy', 'deepseek-v4.1-flash')
+  assert.equal(prep.model.reasoning.efforts[0].id, 'auto')
+
+  const frozenAutoOpts = Object.freeze({
+    provider: 'workbuddy',
+    model: 'deepseek-v4.1-flash',
+    reasoningEffort: 'auto',
+    sessionId: 'inplace-sess-1',
+    messages: Object.freeze([{ role: 'user', content: [{ type: 'text', text: '你好' }] }]),
+  })
+  for await (const _ of prep.stream(frozenAutoOpts)) {}
+  assert.equal(streamCalls.at(-1).reasoningEffort, 'off')
+
+  // Provider Default (reasoningEffort: undefined) passes exact frozen object verbatim without touching router!
+  const frozenDefaultOpts = Object.freeze({
+    provider: 'workbuddy',
+    model: 'deepseek-v4.1-flash',
+    sessionId: 'inplace-sess-default',
+    messages: Object.freeze([{ role: 'user', content: [{ type: 'text', text: '你好' }] }]),
+  })
+  for await (const _ of prep.stream(frozenDefaultOpts)) {}
+  assert.equal(streamCalls.at(-1), frozenDefaultOpts)
+
+  // Manual 'high' passes exact frozen object verbatim without touching router!
+  const frozenManualOpts = Object.freeze({
+    provider: 'workbuddy',
+    model: 'deepseek-v4.1-flash',
+    reasoningEffort: 'high',
+    sessionId: 'inplace-sess-2',
+    messages: Object.freeze([{ role: 'user', content: [{ type: 'text', text: '你好' }] }]),
+  })
+  for await (const _ of prep.stream(frozenManualOpts)) {}
+  assert.equal(streamCalls.at(-1), frozenManualOpts)
+
+  // Auxiliary purpose='session-title' with reasoningEffort='auto' strips 'auto' cleanly!
+  const frozenAuxOpts = Object.freeze({
+    provider: 'workbuddy',
+    model: 'deepseek-v4.1-flash',
+    reasoningEffort: 'auto',
+    purpose: 'session-title',
+    messages: Object.freeze([{ role: 'user', content: [{ type: 'text', text: 'title' }] }]),
+  })
+  for await (const _ of prep.stream(frozenAuxOpts)) {}
+  assert.equal(streamCalls.at(-1).reasoningEffort, undefined)
+
+  // 6. Late-registered provider (registered AFTER plugin loads) is ALSO decorated in-place with ZERO extra groups!
+  class BaseAdapter {
+    async resolveModel(provider, model) {
+      return {
+        provider,
+        id: model,
+        name: model,
+        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+      }
+    }
+    async prepareCall(provider, model, signal) {
+      // Inherited prototype prepareCall delegates to this.resolveModel & this.stream!
+      return { model: await this.resolveModel(provider, model, signal), stream: (o) => this.stream(o) }
+    }
+    async *stream(o) {
+      streamCalls.push(o)
+      yield { type: 'text-delta', text: 'ok' }
+    }
+  }
+  const lateAdapter = new BaseAdapter()
+  llm.registerAdapter(['openai'], lateAdapter)
+  assert.deepEqual(llm.listProviders().map((p) => p.id), ['workbuddy', 'excluded', 'openai'])
+
+  const latePrep = await lateAdapter.prepareCall('openai', 'gpt-5')
+  assert.deepEqual(latePrep.model.reasoning.efforts.map((e) => e.id), ['auto', 'low', 'high'])
+  assert.equal(latePrep.model.reasoning.defaultEffort, 'high', 'Original defaultEffort ("high") MUST remain untouched!')
+  // Auxiliary purpose='compaction' on inherited prepareCall restores REAL origDefault ('high'), NOT 'auto'!
+  for await (const _ of latePrep.stream({
+    provider: 'openai',
+    model: 'gpt-5',
+    reasoningEffort: 'auto',
+    purpose: 'compaction',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'compact' }] }],
+  })) {}
+  assert.equal(streamCalls.at(-1).reasoningEffort, 'high')
+
+  // 7. Clean teardown restores adapter methods, removes Auto, AND notifies UI!
+  emittedEvents.length = 0
+  dispose()
+  assert.equal(sharedPiAiAdapter[KV_INPLACE_SYMBOL], undefined)
+  assert.ok(emittedEvents.includes('llm/models-updated:workbuddy'))
+  assert.ok(emittedEvents.includes('adapters-updated'))
+  const afterDispose = await sharedPiAiAdapter.resolveModel('workbuddy', 'deepseek-v4.1-flash')
+  assert.deepEqual(afterDispose.reasoning.efforts.map((e) => e.id), ['off', 'low', 'high', 'max'])
+})
+
+test('[v3.1 In-Place Safety] shared multi-provider sweep notifies all providers; inherited prepareCall manual passthrough logs once; defaultToAuto opt-in works', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-inplace-log-'))
+  try {
+    const adapters = new Map()
+    const emitted = []
+    const llm = {
+      adapters,
+      registerAdapter(providers, adapter) {
+        for (const p of providers) adapters.set(p, { adapter })
+        return () => {}
+      },
+    }
+    class SharedMulti {
+      async resolveModel(provider, model) {
+        return {
+          provider,
+          id: model,
+          name: model,
+          reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+        }
+      }
+      async prepareCall(provider, model, signal) {
+        return { model: await this.resolveModel(provider, model, signal), stream: (o) => this.stream(o) }
+      }
+      async *stream() {
+        yield { type: 'finish' }
+      }
+    }
+    const multi = new SharedMulti()
+    llm.registerAdapter(['workbuddy', 'kimi-coding'], multi)
+
+    const dispose = registerAutoEffortProviders(
+      { llm, emit: (ev, p) => emitted.push(`${ev}:${p}`) },
+      { configDir: tmpDir, defaultToAuto: true },
+    )
+    await dispose.sweep()
+    assert.ok(emitted.includes('llm/models-updated:workbuddy'))
+    assert.ok(emitted.includes('llm/models-updated:kimi-coding'), 'Second provider on shared adapter MUST also emit models-updated!')
+
+    const prep = await multi.prepareCall('workbuddy', 'deepseek-v4.1-flash')
+    assert.equal(prep.model.reasoning.defaultEffort, 'auto', 'Opt-in defaultToAuto:true sets defaultEffort="auto"')
+
+    // Manual passthrough through inherited prepareCall -> this.stream(o) must log ONCE, not twice!
+    for await (const _ of prep.stream({ provider: 'workbuddy', model: 'deepseek-v4.1-flash', reasoningEffort: 'low', messages: [] })) {}
+    const logLines = fs
+      .readFileSync(path.join(tmpDir, 'kv-router-dsh.log'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l))
+      .filter((e) => e.event === 'stream')
+    assert.equal(logLines.length, 1, `Expected exactly 1 audit log line, got ${logLines.length}`)
+    assert.equal(logLines[0].mode, 'manual_passthrough')
+    dispose()
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('[v3.1 DS-F1] upstream model natively declaring {id:"auto"} NEVER leaks literal "auto" on auto or purpose calls', async () => {
+  const adapters = new Map()
+  const received = []
+  const llm = {
+    adapters,
+    registerAdapter(providers, adapter) {
+      for (const p of providers) adapters.set(p, { adapter })
+      return () => {}
+    },
+  }
+  const nativeAutoAdapter = {
+    async resolveModel(provider, model) {
+      return {
+        provider,
+        id: model,
+        name: model,
+        reasoning: {
+          efforts: [{ id: 'auto', name: 'Native Auto' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+          defaultEffort: 'auto',
+        },
+      }
+    },
+    async prepareCall(provider, model) {
+      return {
+        model: await this.resolveModel(provider, model),
+        stream: async function* (opts) {
+          received.push(opts)
+          yield { type: 'finish' }
+        },
+      }
+    },
+  }
+  llm.registerAdapter(['custom-auto'], nativeAutoAdapter)
+  const dispose = registerAutoEffortProviders({ llm }, { configDir: null })
+  await dispose.sweep()
+
+  const prep = await nativeAutoAdapter.prepareCall('custom-auto', 'm1')
+  for await (const _ of prep.stream({
+    provider: 'custom-auto',
+    model: 'm1',
+    reasoningEffort: 'auto',
+    sessionId: 'f1-s1',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '什么是 TCP？' }] }],
+  })) {}
+  assert.notEqual(received.at(-1).reasoningEffort, 'auto', 'F1: literal "auto" leaked on auto turn!')
+  assert.equal(received.at(-1).reasoningEffort, 'low')
+
+  for await (const _ of prep.stream({
+    provider: 'custom-auto',
+    model: 'm1',
+    reasoningEffort: 'auto',
+    purpose: 'session-title',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'title' }] }],
+  })) {}
+  assert.notEqual(received.at(-1).reasoningEffort, 'auto', 'F1: literal "auto" leaked on purpose turn!')
+  assert.equal(received.at(-1).reasoningEffort, undefined)
+  dispose()
+})
+
+test('[v3.1 DS-F2] second plugin instance / HMR reload does NOT double-decorate or clobber restore/registerAdapter', async () => {
+  const adapters = new Map()
+  const calls = []
+  const origRegister = function (providers, adapter) {
+    for (const p of providers) adapters.set(p, { adapter })
+    return () => {}
+  }
+  const llm = { adapters, registerAdapter: origRegister }
+  const adapter = {
+    async resolveModel(provider, model) {
+      return {
+        provider,
+        id: model,
+        name: model,
+        reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] },
+      }
+    },
+    async prepareCall(provider, model) {
+      return {
+        model: await this.resolveModel(provider, model),
+        stream: async function* (o) {
+          calls.push(o)
+          yield { type: 'finish' }
+        },
+      }
+    },
+  }
+  llm.registerAdapter(['workbuddy'], adapter)
+
+  const dispose1 = registerAutoEffortProviders({ llm }, { configDir: null })
+  await dispose1.sweep()
+  const resolveAfter1 = adapter.resolveModel
+
+  // Second instance mounts WITHOUT disposing first (simulates HMR / duplicate apply)
+  const dispose2 = registerAutoEffortProviders({ llm }, { configDir: null })
+  await dispose2.sweep()
+  assert.equal(adapter.resolveModel, resolveAfter1, 'F2: second instance MUST NOT double-wrap already-decorated adapter!')
+  assert.equal(dispose2.decoratedAdapters.size, 0)
+
+  // Disposing instance 2 leaves instance 1 intact; disposing instance 1 twice cleanly restores adapter
+  dispose2()
+  assert.equal(adapter[KV_INPLACE_SYMBOL], true)
+  const infoWhile1Active = await adapter.resolveModel('workbuddy', 'deepseek-v4.1-flash')
+  assert.equal(infoWhile1Active.reasoning.efforts[0].id, 'auto')
+
+  dispose1()
+  dispose1() // idempotent second dispose!
+  assert.equal(adapter[KV_INPLACE_SYMBOL], undefined)
+  const infoAfterAll = await adapter.resolveModel('workbuddy', 'deepseek-v4.1-flash')
+  assert.deepEqual(infoAfterAll.reasoning.efforts.map((e) => e.id), ['off', 'high'])
+})
+
+test('[v3.1 DS-F3] lazy async generator prepareCall -> yield* this.stream(o) logs manual_passthrough ONCE & preserves frozen object', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-f3-lazy-'))
+  try {
+    const adapters = new Map()
+    const seen = []
+    const llm = {
+      adapters,
+      registerAdapter(providers, adapter) {
+        for (const p of providers) adapters.set(p, { adapter })
+        return () => {}
+      },
+    }
+    class LazyAdapter {
+      async resolveModel(provider, model) {
+        return {
+          provider,
+          id: model,
+          name: model,
+          reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+        }
+      }
+      async prepareCall(provider, model, signal) {
+        const self = this
+        return {
+          model: await this.resolveModel(provider, model, signal),
+          // Lazy generator: this.stream(o) is NOT called until first .next()!
+          stream: async function* (o) {
+            await Promise.resolve()
+            yield* self.stream(o)
+          },
+        }
+      }
+      async *stream(o) {
+        seen.push(o)
+        yield { type: 'finish' }
+      }
+    }
+    const lazy = new LazyAdapter()
+    llm.registerAdapter(['workbuddy'], lazy)
+    const dispose = registerAutoEffortProviders({ llm }, { configDir: tmpDir })
+    await dispose.sweep()
+
+    const prep = await lazy.prepareCall('workbuddy', 'deepseek-v4.1-flash')
+    const frozenManual = Object.freeze({
+      provider: 'workbuddy',
+      model: 'deepseek-v4.1-flash',
+      reasoningEffort: 'low',
+      messages: Object.freeze([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]),
+    })
+    for await (const _ of prep.stream(frozenManual)) {}
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0], frozenManual, 'F3: frozen manual options object identity must be preserved verbatim!')
+
+    const streamLogs = fs
+      .readFileSync(path.join(tmpDir, 'kv-router-dsh.log'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l))
+      .filter((e) => e.event === 'stream')
+    assert.equal(streamLogs.length, 1, `F3: expected 1 manual_passthrough log on lazy generator, got ${streamLogs.length}`)
+    assert.equal(streamLogs[0].mode, 'manual_passthrough')
+    dispose()
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('[v3.1 DS-F4 + Concurrency] 20 concurrent auto streams isolate sessions cleanly; shared adapter late provider refreshes on adapters-updated & non-Map falls back to sibling', async () => {
+  const adapters = new Map()
+  const listeners = new Map()
+  const emitted = []
+  const llm = {
+    adapters,
+    registerAdapter(providers, adapter) {
+      for (const p of providers) adapters.set(p, { adapter })
+      return () => {}
+    },
+  }
+  const receivedBySession = new Map()
+  const sharedAdapter = {
+    async resolveModel(provider, model) {
+      return {
+        provider,
+        id: model,
+        name: model,
+        reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+      }
+    },
+    async prepareCall(provider, model) {
+      return {
+        model: await this.resolveModel(provider, model),
+        stream: async function* (o) {
+          await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 15)))
+          receivedBySession.set(o.sessionId, o.reasoningEffort)
+          yield { type: 'finish' }
+        },
+      }
+    },
+  }
+  llm.registerAdapter(['workbuddy'], sharedAdapter)
+  const ctx = {
+    llm,
+    on: (ev, fn) => listeners.set(ev, fn),
+    emit: (ev, arg) => emitted.push(`${ev}:${arg}`),
+  }
+  const dispose = registerAutoEffortProviders(ctx, { configDir: null })
+  await dispose.sweep()
+
+  // Late provider added to the SAME already-decorated shared adapter -> onAdaptersUpdated must track & emit!
+  adapters.set('kimi-coding', { adapter: sharedAdapter })
+  listeners.get('llm/adapters-updated')()
+  assert.ok(emitted.includes('llm/models-updated:kimi-coding'), 'F4: late provider on shared adapter must emit models-updated!')
+
+  // 20 concurrent auto streams (10 simple -> off, 10 complex -> high)
+  const prep = await sharedAdapter.prepareCall('workbuddy', 'deepseek-v4.1-flash')
+  await Promise.all(
+    Array.from({ length: 20 }, async (_, idx) => {
+      const isComplex = idx % 2 === 1
+      const sid = `concurrent-${idx}`
+      const text = isComplex
+        ? `请设计分布式高可用架构并排查死锁、竞态、幂等、熔断与状态机迁移方案 #${idx}`
+        : `1+${idx}等于几？`
+      for await (const _ of prep.stream({
+        provider: 'workbuddy',
+        model: 'deepseek-v4.1-flash',
+        reasoningEffort: 'auto',
+        sessionId: sid,
+        messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+      })) {}
+    }),
+  )
+  assert.equal(receivedBySession.size, 20)
+  for (let idx = 0; idx < 20; idx++) {
+    const eff = receivedBySession.get(`concurrent-${idx}`)
+    assert.notEqual(eff, 'auto', `Session ${idx} leaked literal "auto"!`)
+    assert.equal(eff, idx % 2 === 1 ? 'high' : 'off', `Session ${idx} cross-talked effort: got ${eff}`)
+  }
+
+  emitted.length = 0
+  dispose()
+  assert.ok(emitted.includes('llm/models-updated:kimi-coding'), 'F4: dispose must also refresh late-added shared provider!')
+
+  // Non-Map llm.adapters gracefully falls back to sibling mode when config.mode is unset
+  const fallbackLlm = {
+    registerAdapter: () => () => {},
+    listProviders: () => [],
+    listModels: async () => [],
+    resolveModelInfo: async () => null,
+    stream: async function* () {},
+  }
+  const fb = registerAutoEffortProviders({ llm: fallbackLlm }, { configDir: null })
+  assert.equal(fb.mode, 'sibling', 'F4: runtime without Map llm.adapters should auto-fallback to sibling mode')
+  fb()
 })
 
 // Runner

@@ -1208,8 +1208,12 @@ test('[dsh] withAutoEffortModelInfo prepends Auto (KV-Aware), deduplicates, and 
   ]
   const origSnapshot = structuredClone(origEfforts)
   const upstreamInfo = { id: 'deepseek-v4.1-flash', name: 'DeepSeek', reasoning: { efforts: origEfforts, defaultEffort: 'high' } }
-  const wrapped = withAutoEffortModelInfo(upstreamInfo, 'workbuddy-auto')
+  const wrappedDefault = withAutoEffortModelInfo(upstreamInfo, 'workbuddy')
+  assert.equal(wrappedDefault.reasoning.efforts[0].id, 'auto')
+  assert.equal(wrappedDefault.reasoning.efforts[0].name, 'Auto (KV-Aware)')
+  assert.equal(wrappedDefault.reasoning.defaultEffort, 'high')
 
+  const wrapped = withAutoEffortModelInfo(upstreamInfo, 'workbuddy-auto', { defaultToAuto: true })
   assert.equal(wrapped.reasoning.efforts[0].id, 'auto')
   assert.equal(wrapped.reasoning.efforts[0].name, 'Auto (KV-Aware)')
   assert.equal(wrapped.reasoning.defaultEffort, 'auto')
@@ -1268,7 +1272,7 @@ test('[dsh] native plugin auto-wraps OpenAI/GPT, Claude, DeepSeek, Kimi and skip
     },
   ])
 
-  const handle = registerAutoEffortProviders(ctx, { configDir: null })
+  const handle = registerAutoEffortProviders(ctx, { configDir: null, mode: 'sibling' })
   await handle.sweep()
 
   const ids = llm.listProviders().map((p) => p.id)
@@ -1309,7 +1313,7 @@ test('[dsh] ZERO-CONFLICT: manual effort in wrapper passes verbatim; Auto routes
     },
   ])
 
-  const handle = registerAutoEffortProviders(ctx, { configDir: null })
+  const handle = registerAutoEffortProviders(ctx, { configDir: null, mode: 'sibling' })
   await handle.sweep()
 
   // 1) Manual high on openai-auto -> 100% strict passthrough even on simple "hi"
@@ -1348,7 +1352,7 @@ test('[dsh] hot-update idempotency + active unregister when upstream vanishes or
     },
   ])
 
-  const handle = registerAutoEffortProviders(ctx, { configDir: null })
+  const handle = registerAutoEffortProviders(ctx, { configDir: null, mode: 'sibling' })
   await handle.sweep()
   assert.equal(llm.listProviders().filter((p) => p.id === 'anthropic-auto').length, 1)
 
@@ -1528,7 +1532,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 1. /healthz
     const hz = await (await fetch(`${pBase}/healthz`)).json()
     assert.equal(hz.ok, true)
-    assert.equal(hz.version, 'v3.0.1')
+    assert.equal(hz.version, 'v3.1.0')
 
     // 2. Byte-identical passthrough in strictAutoMode (no :auto suffix)
     const rawExact = Buffer.from(
@@ -1591,7 +1595,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 7. Telemetry snapshot at /v1/adaptive (exact count of 3 routed :auto requests; manual passthrough bypassed router)
     const snap = await (await fetch(`${pBase}/v1/adaptive`)).json()
     assert.equal(snap.ok, true)
-    assert.equal(snap.version, 'v3.0.1')
+    assert.equal(snap.version, 'v3.1.0')
     assert.equal(snap.stats.total, 3)
   } finally {
     proxy.close()
@@ -1684,7 +1688,7 @@ test('[adv] DSH plugin prepareCall, imageRequestPricing, excludeProviders, and D
     },
   ])
 
-  const handle = registerAutoEffortProviders(ctx, { configDir: null, excludeProviders: ['excluded-provider'] })
+  const handle = registerAutoEffortProviders(ctx, { configDir: null, mode: 'sibling', excludeProviders: ['excluded-provider'] })
   await handle.sweep()
 
   assert.equal(llm.listProviders().some((p) => p.id === 'excluded-provider-auto'), false)
@@ -1910,7 +1914,7 @@ test('[gating-3] cordis.patch.yml is portable (zero absolute paths) & package.js
   assert.ok(cordisYml.includes('kv-aware-effort-router'))
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '3.0.1')
+  assert.equal(pkg.version, '3.1.0')
   assert.deepEqual(pkg.dependencies, {})
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
 })

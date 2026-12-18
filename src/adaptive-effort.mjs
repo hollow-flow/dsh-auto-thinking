@@ -1,4 +1,4 @@
-// adaptive-effort.mjs v3.0.1 — Universal KV-Cache-Aware Adaptive Effort Router
+// adaptive-effort.mjs v3.1.0 — Universal KV-Cache-Aware Adaptive Effort Router
 // Supports OpenAI (GPT-5/o3/o4-mini), Anthropic (Claude), Google (Gemini), DeepSeek, Kimi, Qwen, GLM,
 // OpenRouter, and native DSH Cordis plugins with strict auto opt-in and lock-after-first-turn KV safety.
 
@@ -505,7 +505,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
 
   const sessions = new Map()
   const stats = {
-    version: 'v3.0.1',
+    version: 'v3.1.0',
     startedAt: new Date().toISOString(),
     total: 0,
     changed: 0,
@@ -932,7 +932,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     const c = loadConfig()
     return {
       ok: true,
-      version: 'v3.0.1',
+      version: 'v3.1.0',
       configPath: cfgPath,
       config: c,
       activeSessions: sessions.size,

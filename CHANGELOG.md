@@ -2,6 +2,28 @@
 
 All notable changes to `kv-aware-effort-router` are documented here.
 
+## [3.1.0] - 2026-12-18
+
+**In-Place Mode (`mode: 'inplace'`, now default)** — injects **`Auto (KV-Aware)`** directly into every existing reasoning-capable DSH model with **zero duplicate provider groups**, **zero `@liustack/modlens` group duplication**, and **zero modification or conflict with WorkBuddyBridge / third-party bridge scripts**.
+
+### Highlights
+- **In-Place DSH Adapter Enhancement (Default)**:
+  - Decorates existing & late-mounted DSH provider adapters (`resolveModel`, `prepareCall`, `stream`) in-place and intercepts future `llm.registerAdapter` calls — **no duplicate `<Provider> (Auto Effort)` groups** are created.
+  - **Zero `@liustack/modlens` group explosion**: Because no `*-auto` provider IDs are registered, `@liustack/modlens` no longer creates extra `(Auto Effort) (modlens vision)` groups (verified live in DSH with `@liustack/modlens` mounted).
+  - **Zero bridge-script conflict & original defaults preserved (`defaultToAuto: false`)**:
+    - Never touches, patches, or hooks WorkBuddyBridge or any external bridge script, credentials, budget/TPD checks, headers, or `cordis.patch.yml` provider URLs.
+    - Preserves every model's original `defaultEffort` (`Default` / `Provider default`, `Off`, `Low`, `High`, `Max` all remain intact); simply adds **`Auto (KV-Aware)`** to each routable model's dropdown.
+    - Selecting `Default` (`undefined`) or any concrete manual level passes the exact `options` object verbatim (zero clone, zero router execution).
+    - Hard-gated against literal `'auto'` leakage (`filterConcreteEfforts` + final `'auto' → undefined` safety gate), including on models whose upstream metadata natively declares `{ id: 'auto' }` and on auxiliary `options.purpose` calls (`session-title`, `compaction`).
+  - **100% native `replayState` preservation**: Because the original adapter instance identity is unchanged in DSH `LlmRuntime`, native replay state works out of the box without source rewriting.
+  - **Lifecycle & Concurrency Hardening** (verified by DeepSeek line-by-line code-diff review):
+    - Anti-double-decoration guard (`KV_INPLACE_SYMBOL`) across HMR / duplicate plugin instances, with reference-identity-checked `restore()` and idempotent `deactivate()` that also refreshes UI catalogs (`llm/models-updated` + `llm.emitAdaptersUpdated()`).
+    - `WeakSet`-based passthrough deduplication (`DISPATCHED_OPTIONS`) prevents duplicate `manual_passthrough` logs on both synchronous and lazy `async function*` `prepareCall → this.stream` adapters while preserving frozen `options` identity (`===`).
+    - Shared multi-provider adapters (e.g., `PiAiAdapter` hosting `workbuddy` + `kimi-coding`) notify `llm/models-updated` for every eligible provider on both startup and late `llm/adapters-updated`.
+    - Graceful capability fallback to `mode: 'sibling'` if a runtime does not expose `llm.adapters` as a `Map`; explicit `mode: 'sibling'` and `defaultToAuto: true` remain supported as opt-in config options.
+- **Upgrade note from `v3.0.x`**: Separate `*-auto` provider groups are no longer created by default; simply select your original provider/model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and pick **`Auto (KV-Aware)`** in its reasoning effort dropdown.
+- **Test coverage**: **213/213** offline unit/regression/concurrency tests + **635** effort-map fuzz invariants (`143 + 28 + 42`), plus live DSH Desktop & `dsh web` verification alongside untouched original `WorkBuddyBridge` and `@liustack/modlens`.
+
 ## [3.0.1] - 2026-12-18
 
 Comprehensive audit-driven reliability release addressing all 7 critical findings (`R1`–`R7`), 11 hardening items (`Y1`–`Y11`), and a real-DSH late-mount provider discovery bug.

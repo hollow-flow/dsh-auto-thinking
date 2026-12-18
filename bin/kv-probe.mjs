@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bin/kv-probe.mjs v3.0.1 — CLI for empirically testing whether an LLM endpoint isolates
+// bin/kv-probe.mjs v3.1.0 — CLI for empirically testing whether an LLM endpoint isolates
 // KV Prefix Cache by reasoning_effort bucket (tests BOTH low<->high and off<->on across >=3 alternating repeats).
 
 import { runLiveKvProbe, applyProbeToConfigFile } from '../src/kv-probe-core.mjs'
@@ -43,7 +43,7 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv.slice(2))
 
 if (args.help || !args.baseUrl || !args.model) {
-  console.log(`kv-probe v3.0.1 — KV Prefix Cache effort-bucket isolation probe
+  console.log(`kv-probe v3.1.0 — KV Prefix Cache effort-bucket isolation probe
 
 Usage:
   node bin/kv-probe.mjs --base-url <URL> --model <MODEL> [options]

@@ -6,11 +6,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
 import { adaptHttpRequest, detectOpenAIChatDialect } from '../src/provider-adapters.mjs'
 import { runLiveKvProbe } from '../src/kv-probe-core.mjs'
 import { createProxyServer } from '../src/standalone-proxy.mjs'
 import { registerAutoEffortProviders, KV_INPLACE_SYMBOL } from '../dsh/index.js'
+import { resetAutoEffortInDshDir } from '../bin/kv-router-reset.mjs'
 
 const tests = []
 function test(name, fn) {
@@ -1277,17 +1280,21 @@ test('[v3.1 In-Place] injects Auto (KV-Aware) directly into existing & late-moun
   llm.registerAdapter(['workbuddy', 'excluded'], sharedPiAiAdapter)
 
   // Mount plugin in DEFAULT mode ('inplace') with excludeProviders: ['excluded']
+  const origRegisterRef = llm.registerAdapter
   const emittedEvents = []
+  const listeners = new Map()
   const ctx = {
     llm: Object.assign(llm, {
       emitAdaptersUpdated: () => emittedEvents.push('adapters-updated'),
     }),
+    on: (ev, fn) => listeners.set(ev, fn),
     emit: (ev, arg) => emittedEvents.push(`${ev}:${arg}`),
   }
   const dispose = registerAutoEffortProviders(ctx, { configDir: null, excludeProviders: ['excluded'] })
   await dispose.sweep()
 
-  // 1. ZERO duplicate provider groups!
+  // 1. ZERO duplicate provider groups AND llm.registerAdapter is NEVER hooked/patched!
+  assert.equal(llm.registerAdapter, origRegisterRef, 'v3.1.1: llm.registerAdapter MUST NOT be patched!')
   assert.deepEqual(llm.listProviders().map((p) => p.id), ['workbuddy', 'excluded'])
   assert.equal(sharedPiAiAdapter[KV_INPLACE_SYMBOL], true)
   assert.ok(emittedEvents.includes('llm/models-updated:workbuddy'))
@@ -1374,6 +1381,10 @@ test('[v3.1 In-Place] injects Auto (KV-Aware) directly into existing & late-moun
   }
   const lateAdapter = new BaseAdapter()
   llm.registerAdapter(['openai'], lateAdapter)
+  // Real DSH emits `llm/adapters-updated` whenever a new adapter registers
+  listeners.get('llm/adapters-updated')()
+  assert.equal(llm.registerAdapter, origRegisterRef, 'v3.1.1: llm.registerAdapter remains unpatched after late registration!')
+  assert.equal(lateAdapter[KV_INPLACE_SYMBOL], true, 'v3.1.1: late-mounted adapter decorated via llm/adapters-updated!')
   assert.deepEqual(llm.listProviders().map((p) => p.id), ['workbuddy', 'excluded', 'openai'])
 
   const latePrep = await lateAdapter.prepareCall('openai', 'gpt-5')
@@ -1432,7 +1443,7 @@ test('[v3.1 In-Place Safety] shared multi-provider sweep notifies all providers;
 
     const dispose = registerAutoEffortProviders(
       { llm, emit: (ev, p) => emitted.push(`${ev}:${p}`) },
-      { configDir: tmpDir, defaultToAuto: true },
+      { configDir: tmpDir, defaultToAuto: true, auditLog: true },
     )
     await dispose.sweep()
     assert.ok(emitted.includes('llm/models-updated:workbuddy'))
@@ -1607,7 +1618,7 @@ test('[v3.1 DS-F3] lazy async generator prepareCall -> yield* this.stream(o) log
     }
     const lazy = new LazyAdapter()
     llm.registerAdapter(['workbuddy'], lazy)
-    const dispose = registerAutoEffortProviders({ llm }, { configDir: tmpDir })
+    const dispose = registerAutoEffortProviders({ llm }, { configDir: tmpDir, auditLog: true })
     await dispose.sweep()
 
     const prep = await lazy.prepareCall('workbuddy', 'deepseek-v4.1-flash')
@@ -1710,7 +1721,8 @@ test('[v3.1 DS-F4 + Concurrency] 20 concurrent auto streams isolate sessions cle
   dispose()
   assert.ok(emitted.includes('llm/models-updated:kimi-coding'), 'F4: dispose must also refresh late-added shared provider!')
 
-  // Non-Map llm.adapters gracefully falls back to sibling mode when config.mode is unset
+  // v3.1.1: Non-Map llm.adapters MUST NOT silently fall back to sibling mode (warns & stays inactive!)
+  const warnings = []
   const fallbackLlm = {
     registerAdapter: () => () => {},
     listProviders: () => [],
@@ -1718,9 +1730,132 @@ test('[v3.1 DS-F4 + Concurrency] 20 concurrent auto streams isolate sessions cle
     resolveModelInfo: async () => null,
     stream: async function* () {},
   }
-  const fb = registerAutoEffortProviders({ llm: fallbackLlm }, { configDir: null })
-  assert.equal(fb.mode, 'sibling', 'F4: runtime without Map llm.adapters should auto-fallback to sibling mode')
+  const fb = registerAutoEffortProviders(
+    { llm: fallbackLlm, logger: { warn: (m) => warnings.push(m) } },
+    { configDir: null },
+  )
+  assert.equal(fb.mode, 'inactive', 'v3.1.1: runtime without Map llm.adapters MUST stay inactive (never silent sibling!)')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /llm\.adapters/)
   fb()
+
+  // Explicit mode:'sibling' still works when user explicitly opts in
+  const expSib = registerAutoEffortProviders({ llm: fallbackLlm }, { configDir: null, mode: 'sibling' })
+  assert.equal(expSib.mode, 'sibling')
+  expSib()
+})
+
+// ============================================================================
+// v3.1.1 Audit Follow-up Regressions (gpt-5-pro, auditLog default OFF + rotation, kv-router-reset)
+// ============================================================================
+test('[v3.1.1 S1] gpt-5-pro ALWAYS maps to "high" across Chat & Responses (never low/minimal/none/xhigh)', () => {
+  for (const model of ['gpt-5-pro:auto', 'gpt-5-pro-2025-10-06:auto']) {
+    for (const prompt of ['什么是 TCP？', '帮我写一个防抖函数', '设计分布式高可用架构 #max']) {
+      const chat = adaptHttpRequest({
+        protocol: 'openai-chat',
+        reqUrl: '/v1/chat/completions',
+        body: { model, messages: [{ role: 'user', content: prompt }] },
+        router: R(),
+        options: { allowXhigh: true },
+      })
+      assert.equal(chat.body.model, model.replace(/:auto$/i, ''))
+      assert.equal(chat.body.reasoning_effort, 'high', `Chat ${model} ("${prompt}") must send high, got ${chat.body.reasoning_effort}`)
+
+      const resp = adaptHttpRequest({
+        protocol: 'openai-responses',
+        reqUrl: '/v1/responses',
+        body: { model, input: prompt },
+        router: R(),
+        options: { allowXhigh: true },
+      })
+      assert.equal(resp.body.model, model.replace(/:auto$/i, ''))
+      assert.equal(resp.body.reasoning?.effort, 'high', `Responses ${model} ("${prompt}") must send high, got ${resp.body.reasoning?.effort}`)
+    }
+  }
+})
+
+test('[v3.1.1 S4] audit log is OFF by default and rotates to .log.1 when exceeding maxLogBytes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-audit-rot-'))
+  const prevEnv = process.env.KV_ROUTER_AUDIT_LOG
+  delete process.env.KV_ROUTER_AUDIT_LOG
+  try {
+    const adapters = new Map()
+    const adapter = {
+      async resolveModel(provider, model) {
+        return { provider, id: model, name: model, reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] } }
+      },
+      async prepareCall(provider, model) {
+        return { model: await this.resolveModel(provider, model), stream: async function* () { yield { type: 'finish' } } }
+      },
+    }
+    adapters.set('workbuddy', { adapter })
+    const llm = { adapters, registerAdapter: () => () => {} }
+
+    // 1. Default (auditLog omitted): ZERO log file written!
+    const d1 = registerAutoEffortProviders({ llm }, { configDir: tmpDir })
+    await d1.sweep()
+    const p1 = await adapter.prepareCall('workbuddy', 'm1')
+    for await (const _ of p1.stream({ provider: 'workbuddy', model: 'm1', reasoningEffort: 'auto', messages: [{ role: 'user', content: 'hi' }] })) {}
+    assert.equal(fs.existsSync(path.join(tmpDir, 'kv-router-dsh.log')), false, 'Audit log MUST be OFF by default!')
+    d1()
+
+    // 2. Opt-in auditLog:true with tiny maxLogBytes rotates cleanly to .log.1
+    const d2 = registerAutoEffortProviders({ llm }, { configDir: tmpDir, auditLog: true, maxLogBytes: 120 })
+    await d2.sweep()
+    const p2 = await adapter.prepareCall('workbuddy', 'm1')
+    for (let i = 0; i < 4; i++) {
+      for await (const _ of p2.stream({ provider: 'workbuddy', model: 'm1', reasoningEffort: 'low', messages: [] })) {}
+    }
+    assert.equal(fs.existsSync(path.join(tmpDir, 'kv-router-dsh.log')), true)
+    assert.equal(fs.existsSync(path.join(tmpDir, 'kv-router-dsh.log.1')), true, 'Audit log MUST rotate to .log.1 when exceeding maxLogBytes!')
+    d2()
+  } finally {
+    if (prevEnv !== undefined) process.env.KV_ROUTER_AUDIT_LOG = prevEnv
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('[v3.1.1 P2] kv-router-reset CLI works via child-process spawn under Chinese/spaced paths (--dry-run & --apply) and ignores auto#comment', () => {
+  const baseTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-reset-测试 目录-'))
+  try {
+    // Copy CLI script into a path WITH spaces & Chinese characters to verify fileURLToPath + realpathSync.native!
+    const cliCopyDir = path.join(baseTmp, '脚本 目录')
+    fs.mkdirSync(cliCopyDir, { recursive: true })
+    const origCli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'kv-router-reset.mjs')
+    const cliCopy = path.join(cliCopyDir, 'kv-router-reset.mjs')
+    fs.copyFileSync(origCli, cliCopy)
+
+    const tmpDsh = path.join(baseTmp, '用户 配置')
+    const deskDir = path.join(tmpDsh, 'profiles', 'desktop')
+    fs.mkdirSync(deskDir, { recursive: true })
+    const patchPath = path.join(deskDir, 'cordis.patch.yml')
+    const sample =
+      `- id: agent-default-model\n  name: "@deepseek-ai/dsh-agent-default-model"\n  config:\n    provider: workbuddy\n    model: deepseek-v4.1-flash\n    reasoningEffort: auto # trailing comment\n- id: keep-me\n  config:\n    reasoningEffort: auto#not-a-comment\n- id: ui-theme\n  config:\n    preference: dark\n`
+    fs.writeFileSync(patchPath, sample, 'utf8')
+
+    // 1. Spawn --dry-run via node directly on Chinese/spaced CLI & dshDir path
+    const dryOut = execFileSync(process.execPath, [cliCopy, '--dsh-dir', tmpDsh, '--dry-run'], { encoding: 'utf8' })
+    assert.ok(dryOut.trim().length > 0, 'CLI must print JSON output even from Chinese/spaced paths!')
+    const dry = JSON.parse(dryOut)
+    assert.equal(dry.profilesWithAuto.length, 1)
+    assert.equal(dry.profilesWithAuto[0].count, 1, 'auto#not-a-comment must NOT match as comment!')
+    assert.equal(dry.modifiedProfiles.length, 0)
+    assert.equal(fs.readFileSync(patchPath, 'utf8'), sample)
+
+    // 2. Spawn --apply via node directly
+    const applyOut = execFileSync(process.execPath, [cliCopy, '--dsh-dir', tmpDsh, '--apply'], { encoding: 'utf8' })
+    const applied = JSON.parse(applyOut)
+    assert.equal(applied.backupsCreated.length, 1)
+    assert.equal(fs.existsSync(applied.backupsCreated[0]), true)
+    assert.equal(fs.readFileSync(applied.backupsCreated[0], 'utf8'), sample)
+    const after = fs.readFileSync(patchPath, 'utf8')
+    assert.equal(/reasoningEffort:\s*auto\s+#/i.test(after), false)
+    assert.ok(after.includes('reasoningEffort: auto#not-a-comment'), 'Non-comment value auto#not-a-comment must stay intact!')
+    assert.ok(after.includes('provider: workbuddy'))
+    assert.ok(after.includes('preference: dark'))
+  } finally {
+    fs.rmSync(baseTmp, { recursive: true, force: true })
+  }
 })
 
 // Runner

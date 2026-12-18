@@ -2,6 +2,22 @@
 
 All notable changes to `kv-aware-effort-router` are documented here.
 
+## [3.1.1] - 2026-12-18
+
+Independent audit hardening release addressing every finding from `review_v31.md`: reduced DSH runtime intrusion, honest technical disclosure, `gpt-5-pro` legality guard, audit log default-off + 5 MB rotation, real 3-phase disable/uninstall-residue/re-enable verification archived in `docs/evidence/`, and `kv-router-reset` cleanup utility.
+
+### Changes
+- **Removed `llm.registerAdapter` hook (`dsh/index.js`)**: No longer patches DSH's core `llm.registerAdapter` method (`llm.registerAdapter === origRegister` stays untouched). Late-mounted adapters are discovered cleanly through `llm/adapters-updated` + `sweep()`.
+- **No silent fallback to `mode: 'sibling'`**: If a future DSH runtime does not expose `llm.adapters` as a `Map`, the plugin logs an explicit warning and stays `mode: 'inactive'` instead of silently spawning duplicate groups (users must opt into `mode: 'sibling'` explicitly).
+- **Honest runtime disclosure**: Documentation now explicitly states that In-Place Mode wraps existing DSH adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory and reads DSH's internal `llm.adapters` `Map`, while never modifying external bridge scripts on disk (such as `WorkBuddyBridge/server.mjs`).
+- **Uninstall / disable residue handling (`bin/kv-router-reset.mjs`)**:
+  - Live-verified in DSH (`docs/evidence/v311_phase2_disabled_same_session.png`): disabling the plugin leaves all original providers and new chats intact, but resuming an *already-persisted* `Auto` session without switching its effort selector triggers `UNSUPPORTED_REASONING_EFFORT` (DSH does not auto-fallback).
+  - Added `bin/kv-router-reset.mjs` (`--dry-run` / `--apply`) to back up and strip persisted `reasoningEffort: auto` from `~/.dsh/profiles/*/cordis.patch.yml`, and documented switching existing sessions back to `Default` before/after uninstall.
+- **`gpt-5-pro` effort guard (`src/provider-adapters.mjs`)**: `gpt-5-pro` (and dated snapshots) now always map all logical tiers to `'high'` on both OpenAI Chat Completions and Responses API (never sending unsupported `low`/`minimal`/`none`/`xhigh`).
+- **Audit logging OFF by default + 5 MB rotation (`dsh/index.js`)**: `auditLog` now defaults to `false` (eliminating per-request synchronous disk I/O); opt in via `auditLog: true` or `KV_ROUTER_AUDIT_LOG=1`, with automatic rotation to `kv-router-dsh.log.1` at 5 MB (`maxLogBytes`).
+- **Archived live verification evidence (`docs/evidence/`)**: Permanently committed the verbatim 3-phase lifecycle log (`dsh-live-lifecycle-v311.log`) and sanitized screenshots.
+- **Test coverage**: **216/216** offline tests + **635** fuzz invariants (`143 + 28 + 45`).
+
 ## [3.1.0] - 2026-12-18
 
 **In-Place Mode (`mode: 'inplace'`, now default)** — injects **`Auto (KV-Aware)`** directly into every existing reasoning-capable DSH model with **zero duplicate provider groups**, **zero `@liustack/modlens` group duplication**, and **zero modification or conflict with WorkBuddyBridge / third-party bridge scripts**.

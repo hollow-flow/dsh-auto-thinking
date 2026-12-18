@@ -1,13 +1,13 @@
-# kv-aware-effort-router (v3.1.0)
+# kv-aware-effort-router (v3.1.1)
 
-> **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native in-place DeepSeek Harness (DSH) Cordis plugin — adds `Auto (KV-Aware)` directly to every existing model with zero duplicate groups, zero bridge-script conflict, and strict manual preservation.**
+> **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native in-place DeepSeek Harness (DSH) Cordis plugin — adds `Auto (KV-Aware)` directly to existing models with zero duplicate groups, untouched bridge files on disk, and strict manual preservation.**
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.1.0-blue" alt="v3.1.0" />
+  <img src="https://img.shields.io/badge/Version-3.1.1-blue" alt="v3.1.1" />
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=node.js&logoColor=white" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/Dependencies-0-brightgreen" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Tests-213%2F213%20%2B%20635%20Fuzz-blue" alt="213/213 Tests + 635 Fuzz" />
-  <img src="https://img.shields.io/badge/DSH%20Plugin-In--Place%20Verified-purple" alt="DSH In-Place Verified" />
+  <img src="https://img.shields.io/badge/Tests-216%2F216%20%2B%20635%20Fuzz-blue" alt="216/216 Tests + 635 Fuzz" />
+  <img src="https://img.shields.io/badge/DSH%20Plugin-3--Phase%20Live%20Verified-purple" alt="DSH 3-Phase Live Verified" />
   <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" />
 </p>
 
@@ -25,13 +25,14 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
 2. **Naive mid-session effort switching destroys KV Prefix Cache**: Empirical multi-trial probing (`bin/kv-probe.mjs --repeats 3`, alternating `A→A→B` / `B→B→A`) proves upstreams like **DeepSeek V4.1 Flash** (`same=91.5%/92.4%` → **`cross=0%`**) and **Step-5 Preview** (`same=98.4%` → **`cross=0%`**) strictly partition KV Prefix Cache by reasoning effort across **both** `low↔high` and `off↔on` transitions.
 3. **Manual UI vs Auto-Router Conflict**: Without explicit opt-in, an effort router overwrites manual user selections or injects unsupported parameters into non-reasoning models (such as `gpt-4o`).
 
-**`kv-aware-effort-router v3.1.0`** solves these with **zero runtime dependencies**:
-* 🔌 **Native In-Place DSH Cordis Plugin (`dsh/index.js`, default `mode: 'inplace'`)**: Enhances every configured reasoning-capable DSH provider **in-place** — adding **`Auto (KV-Aware)`** directly into each existing model's effort dropdown with **ZERO duplicate provider groups**, **ZERO `@liustack/modlens` group duplication**, **100% native `replayState` preservation**, and **ZERO modification to WorkBuddyBridge or any external bridge script**.
+**`kv-aware-effort-router v3.1.1`** solves these with **zero runtime dependencies**:
+* 🔌 **Native In-Place DSH Cordis Plugin (`dsh/index.js`, default `mode: 'inplace'`)**: Adds **`Auto (KV-Aware)`** directly into each existing reasoning-capable model's dropdown with **ZERO duplicate provider groups**, **ZERO `@liustack/modlens` group duplication**, and **100% native `replayState` preservation**.
+  * **How it works (honest runtime disclosure)**: Never modifies external bridge files on disk (`WorkBuddyBridge/server.mjs`, credentials, budget/TPD scripts) and **does not patch `llm.registerAdapter`**. Inside DSH's memory, it reads DSH's internal `llm.adapters` `Map`, wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods, and refreshes UI catalogs via `llm/models-updated` / `llm.emitAdaptersUpdated()`. If a future DSH upgrade hides `llm.adapters`, the plugin logs a warning and stays **inactive** (never silently creates duplicate groups unless you explicitly set `mode: 'sibling'`).
   * Preserves each model's original default effort (`defaultToAuto: false` by default) — `Default` (`Provider default`), `Off`, `Low`, `Medium`, `High`, and `Max` all remain intact.
-  * Selecting `Default` or any concrete manual level passes the exact `options` object verbatim without touching the router or bridge.
-  * Selecting **`Auto (KV-Aware)`** runs **lock-after-first-turn** adaptive routing (observing `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`) and resolves to one of that model's own declared concrete efforts before leaving DSH — literal `'auto'` never reaches WorkBuddyBridge or upstream APIs.
+  * Selecting `Default` or any concrete manual level passes the exact `options` object verbatim without calling the router.
+  * Selecting **`Auto (KV-Aware)`** runs **lock-after-first-turn** adaptive routing (observing `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`) and maps `'auto'` to one of that model's own declared concrete efforts before leaving DSH — literal `'auto'` never reaches WorkBuddyBridge or upstream APIs.
   * Auxiliary DSH requests (`options.purpose` set, e.g., `session-title`, `compaction`) bypass routing cleanly without forwarding literal `'auto'`.
-  * Legacy separate `<Provider> (Auto Effort)` groups remain available via opt-in `mode: 'sibling'` (and as an automatic fallback if a future DSH runtime hides `llm.adapters`).
+  * Audit logging is **OFF by default** (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` opt-in, with 5 MB rotation to `.log.1`). Live 3-phase enable/disable/re-enable evidence is archived in [`docs/evidence/`](./docs/evidence/).
 * 🌐 **Opt-In 4-Protocol Proxy (`src/standalone-proxy.mjs`)**: Defaults to **`strictAutoMode = true`** — only requests explicitly opting in via `:auto` suffix, `x-kv-auto: 1`, `?kvAuto=1`, or `effort: 'auto'` are routed. Plain model requests, explicit manual effort/thinking payloads, unknown/non-reasoning models (`gpt-4o`, `gpt-4.1`, etc.), and invalid JSON bodies pass through untouched (`Buffer.compare === 0`).
 * 🔒 **True `lock-after-first-turn` Primary Strategy**: Turn 1 picks the effort bucket; subsequent turns in the same session stay locked regardless of token count (preventing mid-session `high → none → high` cache thrash), unless overridden by an explicit `#tag`, a bounded 2-error tool escalation, or opt-in conservative downshift on a confirmed `cache_shared` upstream.
 * 🧪 **Multi-Trial Alternating KV Probe (`bin/kv-probe.mjs`)**: Tests **both** `low↔high` and `off↔on` transitions over `≥3` alternating trials with fresh cold nonces, places Anthropic `cache_control` on `messages`, uses `max_completion_tokens` for OpenAI Chat reasoning models, and optionally writes the safe config via `--write-config`.
@@ -44,7 +45,7 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
 | :--- | :---: | :--- | :--- | :--- |
 | **DeepSeek V4.1 Flash / Pro / WorkBuddy** | ✅ Auto-wrapped | `/v1/chat/completions` | Native `none` / `low` / `high` / `max`; `effort-map` clamps to declared DSH IDs | ✅ **Live verified** (DSH UI + Auto/Manual tool loops + `repeats=3` `kv-probe`: `91.5%→0%`) |
 | **Step-5 / MiniMax M3.1 / Kimi K3.1** | ✅ Auto-wrapped | `/v1/chat/completions` | Clamps to model's declared effort set; unknown models (`gpt-4o`, `kimi-k2`) never get injected params | ✅ Step-5 (`98.4%→0%`) & MiniMax (`6.1%`, inconclusive) live-probed; Kimi live probe returned HTTP 403 (subscription) |
-| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ Auto-wrapped | `/v1/chat/completions` & `/v1/responses` | `none` → `'none'` (GPT-5.1+), `'minimal'` (base GPT-5), `'low'` (o1/o3/o4-mini/codex) — never omits field; `store:false` preserves `reasoning.encrypted_content`; tracks `previous_response_id` | ⚠️ Spec-verified + unit & loopback tests (not live-billed against OpenAI API key) |
+| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ Auto-wrapped | `/v1/chat/completions` & `/v1/responses` | `none` → `'none'` (GPT-5.1+), `'minimal'` (base GPT-5), `'low'` (o1/o3/o4-mini/codex) — never omits field; `gpt-5-pro` locked to `'high'` only; `store:false` preserves `reasoning.encrypted_content`; tracks `previous_response_id` | ⚠️ Spec-verified + unit & loopback tests (not live-billed against OpenAI API key) |
 | **Anthropic Claude 3.7 / 4 / 4.5 / 4.6** | ✅ Auto-wrapped | `/v1/messages` | `none` deletes `thinking`; reserves ≥1024 output tokens (`max_tokens - 1024`, omits if `<2048`); never enables thinking mid-tool-loop without prior assistant `thinking` block (defers to next user turn); skips thinking on forced `tool_choice` (`any`/`tool`); strips `top_k`/`top_p`/non-1 `temperature`; never mutates `cache_control` | ⚠️ Spec-verified + unit & loopback tests (not live-billed against Anthropic API key) |
 | **Google Gemini 2.5 / 3.x** | ✅ Auto-wrapped | `:generateContent` & `:streamGenerateContent` | Disambiguates `:auto` / `?kvAuto=1` / `x-kv-auto: 1` from `:generateContent`; 2.5 Pro `>=128`; 3 Pro clamps `none→low` (never `minimal`); 3 Flash uses `minimal`; skips non-thinking models (`1.5`/`2.0-flash`) | ⚠️ Spec-verified + unit & loopback tests (not live-billed against Gemini API key) |
 | **GLM-4.5+ / GLM-5 / DeepSeek-V3.2 / Qwen3** | ✅ Auto-wrapped | `/v1/chat/completions` | GLM & DeepSeek-V3.2 use `thinking: { type: 'enabled' \| 'disabled' }`; Qwen3/QwQ use `enable_thinking` + `thinking_budget` | ⚠️ Spec-verified + unit tests |
@@ -62,9 +63,13 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
   ```
 * **DSH Desktop**: Install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) and reload.
 
-After reload, **no duplicate provider groups** are created — simply stay on your existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and open its reasoning effort dropdown to see **`Auto (KV-Aware)`** alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`). Your bridge scripts (such as `WorkBuddyBridge`), credentials, and original defaults remain 100% untouched. Non-sensitive routing audit logs are written to `~/.dsh/kv-router-dsh.log`.
+After reload, **no duplicate provider groups** are created — simply stay on your existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and open its reasoning effort dropdown to see **`Auto (KV-Aware)`** alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`). External bridge files on disk (`WorkBuddyBridge/server.mjs`), credentials, and original defaults remain untouched. Audit logging is OFF by default (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` writes rotating 5 MB logs to `~/.dsh/kv-router-dsh.log`).
 
-*(Optional plugin config: `defaultToAuto: true` to make `Auto (KV-Aware)` the default effort, `mode: 'sibling'` to restore v3.0 separate `<Provider> (Auto Effort)` groups, `excludeProviders` / `includeProviders` for fine-grained filtering.)*
+*(Optional plugin config: `defaultToAuto: true` to make `Auto (KV-Aware)` default, `auditLog: true` + `maxLogBytes` for audit logs, `mode: 'sibling'` for explicit separate `<Provider> (Auto Effort)` groups, `excludeProviders` / `includeProviders` for provider filtering.)*
+
+**Clean Uninstall / Disable**:
+1. Run `node bin/kv-router-reset.mjs --dry-run` (then `--apply`) to back up and remove any `reasoningEffort: auto` from `~/.dsh/profiles/*/cordis.patch.yml`.
+2. For any existing chat session that previously used `Auto (KV-Aware)`, switch its bottom-right effort selector back to `Default` (or `Off`/`Low`/`High`/`Max`) — DSH does not auto-fallback a persisted session's `auto` setting after the plugin is disabled (verified live in [`docs/evidence/v311_phase2_disabled_same_session.png`](./docs/evidence/v311_phase2_disabled_same_session.png)). New chats and all original providers remain intact automatically.
 
 ### Option 2: Opt-In 4-Protocol Transparent Proxy (Default `STRICT_AUTO_MODE=1`)
 
@@ -74,7 +79,7 @@ Requires **Node.js ≥ 18**, zero `npm install`:
 git clone https://github.com/hollow-flow/kv-aware-effort-router.git
 cd kv-aware-effort-router
 
-# Run full offline suite (213 tests + 635 effort-map fuzz invariants, 0 API cost)
+# Run full offline suite (216 tests + 635 effort-map fuzz invariants, 0 API cost)
 npm test
 
 # Single upstream (STRICT_AUTO_MODE=1 is ON by default!)
@@ -110,7 +115,9 @@ Live results (`repeats=3` alternating order, testing both `low↔high` and `off�
 
 ## Known Limitations & Coexistence
 
-1. **Coexistence with `@liustack/modlens` & external bridges (`WorkBuddyBridge`, etc.)**: In default **In-Place Mode (`v3.1.0+`)**, no `*-auto` provider groups are created — verified live with `@liustack/modlens` mounted (only the original provider groups appear, zero extra `(Auto Effort) (modlens vision)` groups!) and alongside an untouched original `WorkBuddyBridge/server.mjs` (zero bridge patching, literal `'auto'` never leaves DSH). Only if you explicitly opt into `mode: 'sibling'` will `@liustack/modlens` wrap `*-auto` groups on text-only models.
+1. **Runtime adapter wrapping & DSH upgrades**: In-Place Mode wraps existing DSH provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory and reads DSH's internal `llm.adapters` `Map` (it does **not** patch `llm.registerAdapter` and never modifies external bridge files on disk). If a future DSH update renames or hides `llm.adapters`, the plugin logs a warning and stays inactive rather than silently creating duplicate groups; you can explicitly set `mode: 'sibling'` if needed.
+2. **Coexistence with `@liustack/modlens` & external bridges (`WorkBuddyBridge`, etc.)**: In default **In-Place Mode (`v3.1.1`)**, no `*-auto` provider groups are created — verified live across 3 phases (enable → disable → re-enable, archived in [`docs/evidence/`](./docs/evidence/)) with `@liustack/modlens` and an untouched original `WorkBuddyBridge/server.mjs`.
+3. **Disabling/uninstalling after selecting `Auto (KV-Aware)`**: Original providers and new chats keep working immediately after disable. However, resuming an *already-persisted* `Auto` session without switching its effort selector will trigger DSH's `UNSUPPORTED_REASONING_EFFORT` until you switch that session back to `Default`/`Low`/`High` (and run `node bin/kv-router-reset.mjs --apply` to clean `cordis.patch.yml`).
 2. **Proxy mode without explicit session headers**: Without `x-session-id`, `prompt_cache_key`, or `previous_response_id`, session keys fall back to hashing `(provider, model, system, firstUser)` plus a message-length collision guard. Use the native DSH plugin (which reads `options.sessionId`) or send `x-session-id` for strict isolation.
 3. **Vendor API verification scope**: Official OpenAI, Anthropic, Google Gemini, GLM, and Qwen rules are implemented against published API documentation and covered by offline unit/loopback tests, not live-billed API calls from this repo's CI. Run `kv-probe` and test on a non-production prompt before deploying on a new vendor endpoint.
 4. **Anthropic adaptive thinking (`claude-4.7+`)**: `output_config.effort` + `thinking: { type: 'adaptive' }` is emitted only when `preferAnthropicOutputConfig` is enabled or the request already carries `output_config.effort`.

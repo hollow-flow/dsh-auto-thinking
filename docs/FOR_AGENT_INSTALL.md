@@ -1,4 +1,4 @@
-# Agent Auto-Install SOP (`kv-aware-effort-router v3.1.0`)
+# Agent Auto-Install SOP (`kv-aware-effort-router v3.1.1`)
 
 > Hand this file to your coding agent (**DSH / DeepSeek Harness**, Claude Code, Codex, Cursor, etc.). The agent will detect your local setup, back up any edited files first, install the best integration path, run the full offline verification suite, and report exact outputs back.
 
@@ -12,8 +12,10 @@
    - Install the plugin:
      - For `dsh web`: `dsh plugin --profile web add <repo-path-or-github:hollow-flow/kv-aware-effort-router>`
      - For DSH Desktop: install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) or link into `~/.dsh/profiles/desktop/package.json` (`dependencies` + `dsh.profile.bundles`) and run DSH's `pnpm install --prefer-offline`.
-   - **CRITICAL SAFETY RULE**: Do **NOT** modify, patch, or hook any external bridge scripts (such as `WorkBuddyBridge/server.mjs`, tokens, login/budget/TPD scripts) and do **NOT** overwrite existing providers or `defaultEffort`.
+   - **RECOMMENDED INSTALLATION**: Install from a release package / GitHub tag (e.g., `github:hollow-flow/kv-aware-effort-router#v3.1.1` or a release `.tgz` tarball), NOT via `link:` to a live development directory.
+   - **CRITICAL SAFETY RULE**: Do **NOT** modify external bridge files on disk (such as `WorkBuddyBridge/server.mjs`, tokens, login/budget/TPD scripts) and do **NOT** overwrite existing providers or `defaultEffort`. Note transparently to the user that In-Place Mode wraps existing DSH adapter methods in memory and reads DSH's internal `llm.adapters` `Map` (without patching `llm.registerAdapter`).
    - Reload DSH and verify **zero duplicate `(Auto Effort)` groups** appear — instead, open the effort dropdown directly on the user's existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and confirm **`Auto (KV-Aware)`** appears alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`).
+   - **Before/after uninstalling**: Run `node bin/kv-router-reset.mjs --apply` to remove `reasoningEffort: auto` from `cordis.patch.yml`, and remind the user to switch any previously-`Auto` sessions back to `Default`.
 
 2. **Path B — Opt-In 4-Protocol Standalone Proxy (`STRICT_AUTO_MODE=1` default)**:
    - Copy `src/adaptive-effort.example.json` to `src/adaptive-effort.json`.
@@ -38,8 +40,8 @@
    ```
    This executes `tests/v3-suite.test.mjs`, `tests/router.test.mjs`, and `tests/repro-v301.test.mjs`.
 2. In Native DSH Plugin mode:
-   - Confirm `~/.dsh/kv-router-dsh.log` records `event: "decorate_inplace"` for the user's configured reasoning providers.
-   - Confirm **`Auto (KV-Aware)`** appears in-place inside existing models' effort dropdowns (with **zero duplicate provider groups**), while `Default` and manual levels (`Off`/`Low`/`High`/`Max`) remain selectable and log `mode: "manual_passthrough"` (`inPlace: true`) when chosen.
+   - Confirm **`Auto (KV-Aware)`** appears in-place inside existing models' effort dropdowns (with **zero duplicate provider groups**), while `Default` and manual levels (`Off`/`Low`/`High`/`Max`) remain selectable.
+   - Audit logging is OFF by default; to verify routing logs during setup, run with `KV_ROUTER_AUDIT_LOG=1` (or `auditLog: true`) and check `~/.dsh/kv-router-dsh.log` for `decorate_inplace` / `auto_routed` / `manual_passthrough`.
 3. In Proxy mode:
-   - Verify `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3.1.0"`.
+   - Verify `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3.1.1"`.
 4. Report exact backup paths, modified files, and raw test output to the user.

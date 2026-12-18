@@ -1,13 +1,13 @@
-# kv-aware-effort-router (v3.1.0)
+# kv-aware-effort-router (v3.1.1)
 
-> **KV-Cache 感知自适应思考路由 + 默认严格显式触发四协议透明代理 + DSH 原生原位无侵入插件——直接给现有模型下拉框增加 `Auto (KV-Aware)`，零重复模型分组、零修改桥接脚本、严格保留原默认与手动档位。**
+> **KV-Cache 感知自适应思考路由 + 默认严格显式触发四协议透明代理 + DSH 原生原位插件——直接给现有模型下拉框增加 `Auto (KV-Aware)`，零重复模型分组、不改磁盘桥接脚本、严格保留原默认与手动档位。**
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.1.0-blue" alt="v3.1.0" />
+  <img src="https://img.shields.io/badge/Version-3.1.1-blue" alt="v3.1.1" />
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=node.js&logoColor=white" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/%E7%AC%AC%E4%B8%89%E6%96%B9%E4%BE%9D%E8%B5%96-0-brightgreen" alt="零依赖" />
-  <img src="https://img.shields.io/badge/%E5%85%A8%E9%87%8F%E5%8D%95%E6%B5%8B-213%2F213%20%2B%20635%20Fuzz-blue" alt="213/213 + 635 Fuzz" />
-  <img src="https://img.shields.io/badge/DSH%20%E6%8F%92%E4%BB%B6-%E5%8E%9F%E4%BD%8D%E6%B3%A8%E5%85%A5%E5%AE%9E%E6%B5%8B%E9%80%9A%E8%BF%87-purple" alt="DSH 原位注入实测通过" />
+  <img src="https://img.shields.io/badge/%E5%85%A8%E9%87%8F%E5%8D%95%E6%B5%8B-216%2F216%20%2B%20635%20Fuzz-blue" alt="216/216 + 635 Fuzz" />
+  <img src="https://img.shields.io/badge/DSH%20%E6%8F%92%E4%BB%B6-%E4%B8%89%E9%98%B6%E6%AE%B5%E7%9C%9F%E6%9C%BA%E5%AE%9E%E6%B5%8B%E9%80%9A%E8%BF%87-purple" alt="DSH 三阶段真机实测通过" />
   <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT" />
 </p>
 
@@ -17,14 +17,15 @@
 
 ---
 
-## v3.1.0 解决了什么问题？
+## v3.1.1 解决了什么问题？
 
 1. **简单问题过度思考**：静态发 `high`/`max` 时，简单问答也会白烧数千思考 token、等待 14~50 秒。
 2. **乱切思考档位导致 KV Prefix Cache 归零**：`bin/kv-probe.mjs --repeats 3` 交替实测证实，**DeepSeek V4.1 Flash**（`low↔high` 同桶 **91.48%** → 跨桶 **0%**；`off↔on` 同桶 **92.42%** → 跨桶 **0%**）与 **Step-5 Preview**（同桶 **98.41%** → 跨桶 **0%**）均按思考档位严格隔离 KV 缓存。
-3. **DSH 原位无侵入注入 + 零冲突安全隔离（`v3.1.0` 默认）**：
-   - **DSH 原生原位插件（`dsh/index.js`，默认 `mode: 'inplace'`，已真机实测）**：直接给现有每个多档推理模型的原生下拉菜单**新增 `Auto (KV-Aware)`**，**零重复 `(Auto Effort)` 分组**、**零 `@liustack/modlens` 重复分组**、**100% 原生保留 `replayState`**；
-   - **绝不修改/冲突 WorkBuddyBridge 或任何第三方桥接脚本**：默认保留模型原有的 `defaultEffort`（`defaultToAuto: false`，下拉中的 `Default`/`Off`/`Low`/`High`/`Max` 全部原样保留）；选 `Default` 或手动档时原对象 100% 透传；仅选 `Auto (KV-Aware)` 时在离开 DSH 前映射为该模型自身声明的合法 concrete 档位，字面 `'auto'` 永不发给桥接或上游；`session-title`/`compaction` 等辅助请求（带 `options.purpose`）自动绕过并清理 `'auto'`。
-   - **四协议独立代理（`src/standalone-proxy.mjs`）**：**默认开启 `STRICT_AUTO_MODE=1`**，仅当请求显式带 `:auto` 后缀、`x-kv-auto: 1`、`?kvAuto=1` 或 `effort: 'auto'` 时介入；普通非推理模型（如 `gpt-4o`）、客户端已显式传入的手动档位/思考预算以及非 JSON 请求体一律字节级原样透传（`Buffer.compare === 0`）。
+3. **DSH 原位注入 + 如实披露边界（`v3.1.1` 默认）**：
+   - **DSH 原生原位插件（`dsh/index.js`，默认 `mode: 'inplace'`，已完成启用→禁用→重启用三阶段真机实测并归档 [`docs/evidence/`](./docs/evidence/)）**：直接给现有每个多档推理模型的原生下拉菜单**新增 `Auto (KV-Aware)`**，**零重复 `(Auto Effort)` 分组**、**零 `@liustack/modlens` 重复分组**、**100% 原生保留 `replayState`**；
+   - **实现边界如实披露**：绝不修改磁盘上的外部桥接脚本（`WorkBuddyBridge/server.mjs`、token、余额/TPD 逻辑）且**不改写 `llm.registerAdapter`**；但在 DSH 进程内存中，原位模式会读取 DSH 内部私有字段 `llm.adapters`（`Map`）并在运行时包装已有 provider adapter 实例的 `resolveModel` / `prepareCall` / `stream` 方法（并通过 `llm/models-updated` 刷新下拉菜单）。若未来 DSH 升级隐藏了 `llm.adapters`，插件会打 `warn` 日志并**保持不生效**（不会静默冒出重复分组），除非用户显式配置 `mode: 'sibling'`。
+   - **严格保留原默认与手动档**：默认 `defaultToAuto: false`（下拉中的 `Default`/`Off`/`Low`/`High`/`Max` 全部原样保留）；选 `Default` 或手动档时原对象 100% 透传；仅选 `Auto (KV-Aware)` 时在离开 DSH 前映射为该模型自身声明的合法 concrete 档位，字面 `'auto'` 永不发给桥接或上游；`session-title`/`compaction` 等辅助请求自动绕过并清理 `'auto'`；审计日志**默认关闭**（开启需 `auditLog: true` 或 `KV_ROUTER_AUDIT_LOG=1`，单文件超 5 MB 自动轮转）。
+   - **四协议独立代理（`src/standalone-proxy.mjs`）**：**默认开启 `STRICT_AUTO_MODE=1`**，仅当请求显式带 `:auto` 后缀、`x-kv-auto: 1`、`?kvAuto=1` 或 `effort: 'auto'` 时介入；普通非推理模型（如 `gpt-4o`）、客户端已显式传入的手动档位/思考预算以及非 JSON 请求体一律字节级原样透传（`Buffer.compare === 0`）；`gpt-5-pro` 强制仅发合法的 `high`。
    - **真正的首轮锁档（`lockAfterFirstTurn: true`）**：第 1 轮选定档位后，同一会话后续轮次全程锁定（不再出现短对话 `high → none → high` 反复切档炸缓存），仅显式 `#tag`、连续 2 次不同 `call_id` 工具失败升档或已实测为 `cache_shared` 的显式配置例外。
 
 ---
@@ -35,7 +36,7 @@
 | :--- | :---: | :--- | :--- | :--- |
 | **DeepSeek V4.1 Flash / Pro / WorkBuddy** | ✅ 自动包装 | `/v1/chat/completions` | 原生 `none/low/high/max`，按 DSH 声明的 `efforts` 合法钳制 | ✅ **已真机验证**（实机 DSH 下拉框 + Auto/手动两轮工具对话 + `repeats=3` 实测 `91.5%→0%`） |
 | **Step-5 / MiniMax M3.1 / Kimi K3.1** | ✅ 自动包装 | `/v1/chat/completions` | 自动映射合法档位；未知模型（`gpt-4o`、`kimi-k2` 等）绝不注入 `reasoning_effort` | ✅ Step-5（`98.4%→0%`）与 MiniMax（`6.1%`，无显著缓存）已实测；Kimi 因订阅权限返回 403 |
-| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ 自动包装 | `/v1/chat/completions` & `/v1/responses` | `none` 映射为 `none`（GPT-5.1+）/ `minimal`（GPT-5 基础版）/ `low`（o1/o3/o4-mini/codex），绝不删字段回退 `medium`；`store:false` 保留 `reasoning.encrypted_content`；支持 `previous_response_id` 续轮 | ⚠️ 已按官方文档核对 + 单元测试/环回测试覆盖（本机无官方付费 Key，未直连实测） |
+| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ 自动包装 | `/v1/chat/completions` & `/v1/responses` | `none` 映射为 `none`（GPT-5.1+）/ `minimal`（GPT-5 基础版）/ `low`（o1/o3/o4-mini/codex），绝不删字段回退 `medium`；`gpt-5-pro` 强制仅发 `high`；`store:false` 保留 `reasoning.encrypted_content`；支持 `previous_response_id` 续轮 | ⚠️ 已按官方文档核对 + 单元测试/环回测试覆盖（本机无官方付费 Key，未直连实测） |
 | **Anthropic Claude 3.7 / 4 / 4.5 / 4.6** | ✅ 自动包装 | `/v1/messages` | `none` 删 `thinking`；至少预留 `1024` 输出空间（`max_tokens - 1024`，`<2048` 时不开思考）；无思考起步的工具链中途禁止开思考（延迟到下一轮 user turn 生效）；强制 `tool_choice`（`any`/`tool`）时不开思考；清理冲突 `top_k`/`top_p`/非 1 `temperature`；不动 `cache_control` | ⚠️ 已按官方文档核对 + 单元测试/环回测试覆盖（本机无官方付费 Key，未直连实测） |
 | **Google Gemini 2.5 / 3.x** | ✅ 自动包装 | `:generateContent` / `:streamGenerateContent` | 路径消歧 `:auto` / `?kvAuto=1` / `x-kv-auto: 1`；2.5 Pro 最低 `128`；3 Pro 将 `none` 钳制为 `low`（不发非法 `minimal`）；3 Flash 用 `minimal`；1.5/2.0-flash 不注入 `thinkingConfig` | ⚠️ 已按官方文档核对 + 单元测试/环回测试覆盖（未直连实测） |
 | **GLM-4.5+ / GLM-5 / DeepSeek-V3.2 / Qwen3** | ✅ 自动包装 | `/v1/chat/completions` | GLM 与 DeepSeek-V3.2 使用 `thinking: { type: 'enabled' \| 'disabled' }`；Qwen3/QwQ 使用 `enable_thinking` + `thinking_budget` | ⚠️ 已按官方文档核对 + 单元测试覆盖 |
@@ -51,8 +52,11 @@
   dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router
   ```
 * **DSH 桌面端**：通过 **插件 → 添加插件** 安装 `github:hollow-flow/kv-aware-effort-router`（或本地目录）并重启/重载。
-* 启用后**不会产生任何重复分组**——直接留在你原来的模型（如 `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`）上，点开推理等级下拉框即可看到原有的 `Default`/`Off`/`Low`/`High`/`Max` 全部保留，同时新增 **`Auto (KV-Aware)`**！随时选回 `Default` 或手动档即 100% 原对象透传，绝不动你的 `WorkBuddyBridge` 或任何外部桥接脚本。运行日志默认写入 `~/.dsh/kv-router-dsh.log`（仅记录非敏感路由元数据）。
-* *（可选插件配置：`defaultToAuto: true` 可将默认档设为 Auto；`mode: 'sibling'` 可恢复 v3.0 独立分组模式；支持 `excludeProviders` / `includeProviders` 精细过滤。）*
+* 启用后**不会产生任何重复分组**——直接留在你原来的模型（如 `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`）上，点开推理等级下拉框即可看到原有的 `Default`/`Off`/`Low`/`High`/`Max` 全部保留，同时新增 **`Auto (KV-Aware)`**！选回 `Default` 或手动档即 100% 原对象透传，不改磁盘上的 `WorkBuddyBridge` 或任何外部桥接脚本。审计日志**默认关闭**（需排障时设置 `auditLog: true` 或环境变量 `KV_ROUTER_AUDIT_LOG=1`，写入 `~/.dsh/kv-router-dsh.log` 并在满 5 MB 时自动轮转）。
+* **禁用/卸载前后的干净清理**：
+  1. 运行 `node bin/kv-router-reset.mjs --dry-run`（确认后 `--apply`）可自动备份并清理 `~/.dsh/profiles/*/cordis.patch.yml` 中残留的 `reasoningEffort: auto`；
+  2. 曾在旧会话中选过 `Auto (KV-Aware)` 的对话，禁用/卸载插件后 DSH 不会自动回退（真机实测见 [`docs/evidence/v311_phase2_disabled_same_session.png`](./docs/evidence/v311_phase2_disabled_same_session.png)，会报 `UNSUPPORTED_REASONING_EFFORT`），在该会话右下角手动切回 `Default` 或具体档位即可继续正常对话；新建会话与原有渠道不受影响。
+* *（可选插件配置：`defaultToAuto: true` 可将默认档设为 Auto；`auditLog: true` 开启 5 MB 轮转审计日志；`mode: 'sibling'` 可显式切换为独立分组模式；支持 `excludeProviders` / `includeProviders` 精细过滤。）*
 
 ### 方式 2：四协议透明代理（默认严格模式 `STRICT_AUTO_MODE=1`）
 
@@ -61,7 +65,7 @@
 git clone https://github.com/hollow-flow/kv-aware-effort-router.git
 cd kv-aware-effort-router
 
-# 跑全量 213 条离线单测 + 635 组 effort 映射 Fuzz（零 API 费用）
+# 跑全量 216 条离线单测 + 635 组 effort 映射 Fuzz（零 API 费用）
 npm test
 
 # 单上游启动（默认 STRICT_AUTO_MODE=1，不带 :auto 字节级透传）
@@ -88,7 +92,9 @@ node bin/kv-probe.mjs \
 
 ## 已知限制与共存说明
 
-1. **与 `@liustack/modlens` 及外部桥接脚本（`WorkBuddyBridge` 等）安全共存（已真机验证）**：`v3.1.0+` 默认采用**原位注入模式**，不创建任何 `*-auto` 重复分组——实机同时挂载 `@liustack/modlens` 仅保留原有 4 组（彻底消除多余 `(Auto Effort) (modlens vision)` 分组）；且完全不修改 `WorkBuddyBridge/server.mjs` 或任意桥接脚本、凭据、余额/TPD 保护逻辑，字面 `'auto'` 永不外泄到桥接层。仅当手动配置 `mode: 'sibling'` 时才会生成独立分组。
+1. **运行时包装边界与 DSH 升级**：原位模式会在 DSH 进程内存中包装已有 provider adapter 实例的 `resolveModel`/`prepareCall`/`stream` 并读取私有字段 `llm.adapters`（不改写 `llm.registerAdapter`，也不修改磁盘上的外部桥接文件）。若未来 DSH 升级隐藏了 `llm.adapters`，插件会打印警告并保持不生效，不会静默生成重复分组；如需独立分组需显式设置 `mode: 'sibling'`。
+2. **与 `@liustack/modlens` 及 `WorkBuddyBridge` 共存（已三阶段真机验证）**：`v3.1.1` 已完成启用 → 禁用 → 重启用全链路真机实测（日志与截图永久归档于 [`docs/evidence/`](./docs/evidence/)），同时挂载 `@liustack/modlens` 仅保留原有 4 组，且原版 `WorkBuddyBridge/server.mjs` 未做任何修改。
+3. **禁用/卸载后旧 `Auto` 会话残留**：实机确认禁用插件后原有渠道与新建会话 100% 完好，但曾持久化了 `reasoningEffort: "auto"` 的旧会话续聊会触发 `UNSUPPORTED_REASONING_EFFORT`，切回 `Default`/具体档位并运行 `node bin/kv-router-reset.mjs --apply` 即可干净恢复。
 2. **代理模式会话隔离**：代理模式建议通过请求头 `x-session-id`（或 `prompt_cache_key` / `previous_response_id`）传入会话 ID；未传时退化为 `(provider, model, system, firstUser)` 哈希加消息长度碰撞保护。DSH 原生插件直接使用 DSH 官方的 `options.sessionId`。
 3. **未直连实测的商业 API**：OpenAI / Anthropic / Gemini / GLM / Qwen 规则已按官方文档实现并通过离线单测与环回测试，建议接入新上游时先用 `kv-probe` 实测确认缓存行为。
 

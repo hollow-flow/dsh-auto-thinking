@@ -3,7 +3,7 @@ name: kv-aware-effort-router
 description: KV-cache-aware adaptive reasoning-effort router and anti-overthinking kit for DeepSeek Harness (DSH), OpenAI GPT/o-series, Anthropic Claude, Google Gemini, DeepSeek, Kimi, Qwen, GLM, and custom APIs. Use when the user wants to stop overthinking latency, add an Auto (KV-Aware) effort level in DSH for configured API providers, probe upstream KV cache bucket isolation, or run the opt-in multi-protocol proxy.
 ---
 
-# KV-Aware Adaptive Effort Router (v3.1.0)
+# KV-Aware Adaptive Effort Router (v3.1.1)
 
 Reduce overthinking latency on simple questions while protecting KV Prefix Cache hit rates via **lock-after-first-turn** routing — across DSH providers and 4 HTTP protocols, with strict opt-in semantics so manual effort choices are respected.
 
@@ -14,11 +14,12 @@ Reduce overthinking latency on simple questions while protecting KV Prefix Cache
    - **`dsh web`**: `dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router`
    - **DSH Desktop**: Plugins → Add Plugin → `github:hollow-flow/kv-aware-effort-router` (or local folder) → Enable & reload.
 2. Behavior after reload (default **In-Place Mode**):
-   - Enhances every reasoning-capable provider (`>= 2` efforts) **in-place** — adds **`Auto (KV-Aware)`** directly into existing models with **ZERO duplicate `(Auto Effort)` provider groups**, **ZERO `@liustack/modlens` duplicate groups**, and **ZERO modification to `WorkBuddyBridge` or any external bridge script**.
+   - Reads DSH's internal `llm.adapters` `Map` and wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory (does **NOT** patch `llm.registerAdapter`, and never modifies external bridge files on disk such as `WorkBuddyBridge/server.mjs`). Adds **`Auto (KV-Aware)`** directly into existing models with **ZERO duplicate `(Auto Effort)` groups** and **ZERO `@liustack/modlens` group duplication**.
+   - If a future DSH version hides `llm.adapters`, logs a warning and stays inactive instead of silently creating duplicate groups (explicit `mode: 'sibling'` required for separate groups).
    - Preserves each model's original `defaultEffort` (`defaultToAuto: false` by default) so `Default` / `Off` / `Low` / `High` / `Max` remain untouched. Selecting `Default` or any manual level passes the exact `options` object verbatim.
    - Auxiliary calls (`options.purpose` set, e.g. `session-title`, `compaction`) bypass routing cleanly, and literal `'auto'` is hard-gated from ever leaving DSH.
-   - Reads `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`. Writes non-sensitive audit telemetry (`inPlace: true`) to `~/.dsh/kv-router-dsh.log`.
-   - Legacy separate groups remain opt-in via `mode: 'sibling'`.
+   - Audit logging is **OFF by default** (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` opt-in, rotating at 5 MB to `~/.dsh/kv-router-dsh.log.1`).
+   - **Before/after uninstalling**: Run `node bin/kv-router-reset.mjs --apply` to clean `reasoningEffort: auto` from `cordis.patch.yml`, and switch any previously-`Auto` chat session back to `Default` (DSH does not auto-fallback persisted `auto` sessions after plugin disable).
 
 ### Path B: Opt-In 4-Protocol Standalone Proxy (Default `STRICT_AUTO_MODE=1`)
 Supports OpenAI Chat (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic Messages (`/v1/messages`), and Google Gemini (`:generateContent` / `:streamGenerateContent`) with zero npm dependencies:

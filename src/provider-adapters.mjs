@@ -1,4 +1,4 @@
-// provider-adapters.mjs v3.0.1 — 4-Protocol Normalization & Verified Parameter Legality
+// provider-adapters.mjs v3.1.1 — 4-Protocol Normalization & Verified Parameter Legality
 // Supports:
 //   1. OpenAI Chat Completions (/v1/chat/completions) — GPT-5/o3/o4-mini, DeepSeek V4/V3.2, GLM-4.5+/5, Qwen3, Kimi K3, OpenRouter
 //   2. OpenAI Responses API (/v1/responses) — GPT-5 / o3 / o4-mini / Codex (including previous_response_id chains)
@@ -16,6 +16,7 @@ import { stripAutoSuffix, hasPriorAssistant } from './adaptive-effort.mjs'
 const ANTHROPIC_EFFORT_ALLOWLIST_RE = /^claude-(?:opus|sonnet)-4-(?:5|6|7)(?:[-@.\w]*)$/i
 const OPENAI_NO_EFFORT_MODEL_RE = /^(?:o1-(?:mini|preview)|gpt-5-chat)(?:[-.\w]*)$/i
 const OPENAI_STRICT_REASONING_RE = /^(?:o1|o3|o4-mini|o4|gpt-5|codex)(?:[-.\w]*)$/i
+const OPENAI_HIGH_ONLY_RE = /^gpt-5-pro(?:$|[-.:])/i
 const OPENAI_SUPPORTS_NONE_RE = /^(?:gpt-5\.[1-9]|gpt-[6-9])(?:[-.\w]*)$/i
 const OPENAI_SUPPORTS_MINIMAL_RE = /^gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?$/i
 const GLM_THINKING_RE = /^glm-(?:4\.[5-9]|5)(?:[-.\w]*)$/i
@@ -83,8 +84,10 @@ const ENABLE_THINKING_BUDGETS = Object.freeze({
  * NEVER deletes the parameter on 'none' (deleting falls back to OpenAI default 'medium').
  */
 export function mapOpenAIReasoningEffort(cleanModel, logicalEff, options = {}) {
+  const m = String(cleanModel || '')
+  // OpenAI gpt-5-pro only accepts reasoning effort = 'high' (rejects low/medium/minimal/none/xhigh)
+  if (OPENAI_HIGH_ONLY_RE.test(m)) return 'high'
   if (logicalEff === 'none') {
-    const m = String(cleanModel || '')
     if (OPENAI_SUPPORTS_NONE_RE.test(m) && !/(?:-pro|-codex)(?:$|-)/i.test(m)) return 'none'
     if (OPENAI_SUPPORTS_MINIMAL_RE.test(m)) return 'minimal'
     return 'low'

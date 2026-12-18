@@ -1,12 +1,13 @@
 {
   "name": "kv-aware-effort-router",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Zero-dependency, KV-cache-safe adaptive reasoning-effort router, multi-protocol proxy (OpenAI/Claude/Gemini/DeepSeek/Kimi/Qwen), and native DeepSeek Harness (DSH) Cordis plugin.",
   "type": "module",
   "main": "./dsh/index.js",
   "bin": {
     "kv-effort-proxy": "./src/standalone-proxy.mjs",
-    "kv-probe": "./bin/kv-probe.mjs"
+    "kv-probe": "./bin/kv-probe.mjs",
+    "kv-router-reset": "./bin/kv-router-reset.mjs"
   },
   "exports": {
     ".": "./dsh/index.js",
@@ -44,6 +45,7 @@
     "test:repro": "node tests/repro-v301.test.mjs",
     "proxy": "node src/standalone-proxy.mjs",
     "probe": "node bin/kv-probe.mjs",
+    "reset": "node bin/kv-router-reset.mjs",
     "verify:live": "node tests/verify-live.mjs"
   },
   "keywords": [

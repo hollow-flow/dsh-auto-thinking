@@ -1,21 +1,28 @@
-// dsh/index.js v3.1.0 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
+// dsh/index.js v3.1.1 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
 //
 // In-Place Mode (DEFAULT, mode: 'inplace'):
-//   Enhances EVERY configured DSH provider adapter IN-PLACE — injecting `Auto (KV-Aware)` directly
-//   into each reasoning-capable model's native effort dropdown with ZERO duplicate provider groups,
-//   ZERO modlens 4-group explosion, and 100% native replayState preservation (same adapter instance!).
+//   Reads DSH's internal `llm.adapters` Map and wraps each eligible provider adapter's
+//   `resolveModel`, `prepareCall`, and `stream` methods in memory to inject `Auto (KV-Aware)`
+//   directly into existing models' reasoning-effort dropdowns — ZERO duplicate provider groups,
+//   ZERO `@liustack/modlens` group duplication, and 100% native `replayState` preservation.
+//   Does NOT hook `llm.registerAdapter`, and NEVER modifies external bridge scripts on disk
+//   (such as `WorkBuddyBridge/server.mjs`, credentials, or budget/TPD scripts).
+//   If a future DSH version no longer exposes `llm.adapters` as a Map, logs a warning and stays
+//   inactive (never silently spawns duplicate groups unless `mode: 'sibling'` is explicitly configured).
 //
-// Optional Sibling Mode (mode: 'sibling'):
-//   Mounts separate `<Provider> (Auto Effort)` wrapper groups via `llm.registerAdapter` (v3.0 behavior).
+// Optional Sibling Mode (explicit opt-in via `mode: 'sibling'`):
+//   Mounts separate `<Provider> (Auto Effort)` wrapper groups via `llm.registerAdapter`.
 //
 // Guarantees in BOTH modes:
-// 1. Manual selection of any concrete effort level (Off/Low/Medium/High/Max) passes 100% verbatim
-//    without calling the adaptive router.
-// 2. Auxiliary calls (`options.purpose` set, e.g. session-title/compaction) bypass routing cleanly
+// 1. Default `defaultToAuto: false` preserves every model's original `defaultEffort` (`Default` stays intact).
+// 2. Manual selection (`Default` / `Off` / `Low` / `Medium` / `High` / `Max`) passes the exact `options`
+//    object verbatim without calling the adaptive router.
+// 3. Auxiliary calls (`options.purpose` set, e.g. session-title/compaction) bypass routing cleanly
 //    and never forward literal `'auto'` upstream.
-// 3. Main-conversation `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`
+// 4. Main-conversation `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`
 //    are all observed by the KV-aware router.
-// 4. Clean, reversible teardown on plugin disable/unload restores every decorated adapter untouched.
+// 5. Audit logging is OFF by default (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` opt-in, with 5MB rotation).
+// 6. Clean, reversible teardown on plugin disable/unload restores every decorated adapter safely.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -122,13 +129,38 @@ export function restoreUpstreamSource(messages, wrapperId, upstreamId) {
   return changed ? out : messages
 }
 
+const DEFAULT_MAX_AUDIT_LOG_BYTES = 5 * 1024 * 1024
+
+function isAutoEffort(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'auto'
+}
+
 function createAuditEmitter(config) {
   const configDir = config.configDir !== undefined ? config.configDir : path.join(os.homedir(), '.dsh')
-  const logFile = configDir && config.auditLog !== false ? path.join(configDir, 'kv-router-dsh.log') : null
+  const envEnabled = process.env.KV_ROUTER_AUDIT_LOG === '1' || process.env.KV_ROUTER_AUDIT_LOG === 'true'
+  const enabled = config.auditLog === true || (config.auditLog !== false && envEnabled)
+  const logFile = configDir && enabled ? path.join(configDir, 'kv-router-dsh.log') : null
+  const maxLogBytes =
+    typeof config.maxLogBytes === 'number' && config.maxLogBytes > 0 ? config.maxLogBytes : DEFAULT_MAX_AUDIT_LOG_BYTES
+
   const emitAudit = (entry) => {
     if (!logFile) return
     try {
       if (!fs.existsSync(configDir)) return
+      try {
+        const st = fs.statSync(logFile)
+        if (st.size >= maxLogBytes) {
+          const rotated = `${logFile}.1`
+          try {
+            if (fs.existsSync(rotated)) fs.unlinkSync(rotated)
+          } catch {
+            // ignore unlink errors
+          }
+          fs.renameSync(logFile, rotated)
+        }
+      } catch {
+        // logFile does not exist yet
+      }
       fs.appendFileSync(logFile, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n', 'utf8')
     } catch {
       // Never impact live streaming on logging failure
@@ -181,8 +213,8 @@ function markRoutedOptions(opts) {
  */
 export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = null) {
   const llm = ctx?.llm
-  if (!llm || typeof llm.registerAdapter !== 'function') {
-    return Object.assign(() => {}, { sweep: async () => {}, router: routerInstance, decoratedAdapters: new Map() })
+  if (!llm || !(llm.adapters instanceof Map)) {
+    return Object.assign(() => {}, { sweep: async () => {}, router: routerInstance, decoratedAdapters: new Map(), mode: 'inactive' })
   }
 
   const { configDir, emitAudit } = createAuditEmitter(config)
@@ -216,8 +248,8 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
     //    Bypass routing completely; never forward literal 'auto' to upstream!
     if (typeof options.purpose === 'string' && options.purpose.trim() !== '') {
       let passthroughEffort = requestedEffort
-      if (passthroughEffort === 'auto') {
-        passthroughEffort = origDefault && origDefault !== 'auto' ? origDefault : undefined
+      if (isAutoEffort(passthroughEffort)) {
+        passthroughEffort = origDefault && !isAutoEffort(origDefault) ? origDefault : undefined
       }
       emitAudit({
         event: 'stream',
@@ -241,7 +273,7 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
 
     // 2. Concrete manual effort (anything other than 'auto', including undefined/Provider Default):
     //    100% verbatim passthrough — exact same options object, zero clone, zero conflict!
-    if (requestedEffort !== 'auto') {
+    if (!isAutoEffort(requestedEffort)) {
       emitAudit({
         event: 'stream',
         mode: 'manual_passthrough',
@@ -395,7 +427,7 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
           return origStream.call(this, options)
         }
         // Fast synchronous passthrough when user chose a concrete manual effort (non-'auto')
-        if (options.reasoningEffort !== 'auto') {
+        if (!isAutoEffort(options.reasoningEffort)) {
           if (typeof options.purpose === 'string' && options.purpose.trim() !== '') {
             emitAudit({
               event: 'stream',
@@ -443,30 +475,49 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
       adapter.stream = wrappedStream
     }
 
-    Object.defineProperty(adapter, KV_INPLACE_SYMBOL, {
-      value: true,
-      enumerable: false,
-      configurable: true,
-      writable: false,
-    })
+    try {
+      Object.defineProperty(adapter, KV_INPLACE_SYMBOL, {
+        value: true,
+        enumerable: false,
+        configurable: true,
+        writable: false,
+      })
+    } catch {
+      // Frozen/non-extensible adapter: skip symbol marker safely
+    }
 
     const restore = () => {
-      if (wrappedResolveModel && adapter.resolveModel === wrappedResolveModel) {
-        if (hadOwnResolve) adapter.resolveModel = origResolveModel
-        else delete adapter.resolveModel
+      let allOwned = true
+      if (wrappedResolveModel) {
+        if (adapter.resolveModel === wrappedResolveModel) {
+          if (hadOwnResolve) adapter.resolveModel = origResolveModel
+          else delete adapter.resolveModel
+        } else {
+          allOwned = false
+        }
       }
-      if (wrappedPrepareCall && adapter.prepareCall === wrappedPrepareCall) {
-        if (hadOwnPrepare) adapter.prepareCall = origPrepareCall
-        else delete adapter.prepareCall
+      if (wrappedPrepareCall) {
+        if (adapter.prepareCall === wrappedPrepareCall) {
+          if (hadOwnPrepare) adapter.prepareCall = origPrepareCall
+          else delete adapter.prepareCall
+        } else {
+          allOwned = false
+        }
       }
-      if (wrappedStream && adapter.stream === wrappedStream) {
-        if (hadOwnStream) adapter.stream = origStream
-        else delete adapter.stream
+      if (wrappedStream) {
+        if (adapter.stream === wrappedStream) {
+          if (hadOwnStream) adapter.stream = origStream
+          else delete adapter.stream
+        } else {
+          allOwned = false
+        }
       }
-      try {
-        delete adapter[KV_INPLACE_SYMBOL]
-      } catch {
-        // ignore
+      if (allOwned) {
+        try {
+          delete adapter[KV_INPLACE_SYMBOL]
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -479,16 +530,8 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
     return true
   }
 
-  // Intercept future llm.registerAdapter() calls cleanly (handles late-loading llm-pi-ai & HMR!)
-  const hadOwnRegisterAdapter = Object.prototype.hasOwnProperty.call(llm, 'registerAdapter')
-  const origRegisterAdapter = llm.registerAdapter
-  const kvInPlaceRegisterAdapter = function kvInPlaceRegisterAdapter(providers, adapter) {
-    if (active && Array.isArray(providers) && providers.some((p) => isProviderEligibleInPlace(p, config))) {
-      decorateAdapter(adapter, providers)
-    }
-    return origRegisterAdapter.call(this, providers, adapter)
-  }
-  llm.registerAdapter = kvInPlaceRegisterAdapter
+  // NOTE (v3.1.1): We intentionally do NOT hook `llm.registerAdapter` (keeps DSH core service untouched).
+  // Late-registered adapters are discovered cleanly via `llm/adapters-updated` + `sweep()`.
 
   const sweep = async () => {
     if (!active) return
@@ -559,10 +602,6 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
     const restoredProviders = new Set()
     for (const [, entry] of decoratedAdapters) {
       for (const pid of entry.providers) restoredProviders.add(pid)
-    }
-    if (llm.registerAdapter === kvInPlaceRegisterAdapter) {
-      if (hadOwnRegisterAdapter) llm.registerAdapter = origRegisterAdapter
-      else delete llm.registerAdapter
     }
     for (const [, entry] of decoratedAdapters) {
       try {
@@ -1120,17 +1159,27 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
 
 /**
  * Primary plugin mounting helper.
- * Defaults to `mode: 'inplace'` (enhances every provider in-place, zero duplicate groups) when the runtime
- * supports in-place adapter decoration (`llm.adapters instanceof Map` or `config.mode === 'inplace'`),
- * and cleanly supports `config.mode === 'sibling'` for legacy separate `<Provider> (Auto Effort)` groups.
+ * Defaults to `mode: 'inplace'` (reads DSH's internal `llm.adapters` Map and wraps each eligible adapter's
+ * `resolveModel` / `prepareCall` / `stream` in memory without hooking `llm.registerAdapter`).
+ * If `llm.adapters` is not exposed as a Map, logs a warning and stays inactive instead of silently spawning
+ * duplicate groups — users must explicitly opt into `config.mode = 'sibling'` for separate groups.
  */
 export function registerAutoEffortProviders(ctx, config = {}, routerInstance = null) {
   if (config.mode === 'sibling') {
     return registerSiblingAutoEffortProviders(ctx, config, routerInstance)
   }
   const llm = ctx?.llm
-  if (config.mode !== 'inplace' && llm && !(llm.adapters instanceof Map) && typeof llm.stream === 'function') {
-    return registerSiblingAutoEffortProviders(ctx, config, routerInstance)
+  if (!llm || !(llm.adapters instanceof Map)) {
+    const warn = typeof ctx?.logger?.warn === 'function' ? ctx.logger.warn.bind(ctx.logger) : console.warn
+    warn(
+      '[kv-aware-effort-router] In-place mode requires DSH internal llm.adapters Map (not exposed in this runtime). Plugin stays inactive with zero duplicate groups; set mode: "sibling" explicitly to opt into separate provider groups.',
+    )
+    return Object.assign(() => {}, {
+      sweep: async () => {},
+      router: routerInstance,
+      decoratedAdapters: new Map(),
+      mode: 'inactive',
+    })
   }
   return registerInPlaceAutoEffort(ctx, config, routerInstance)
 }

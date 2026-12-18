@@ -1532,7 +1532,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 1. /healthz
     const hz = await (await fetch(`${pBase}/healthz`)).json()
     assert.equal(hz.ok, true)
-    assert.equal(hz.version, 'v3.1.0')
+    assert.equal(hz.version, 'v3.1.1')
 
     // 2. Byte-identical passthrough in strictAutoMode (no :auto suffix)
     const rawExact = Buffer.from(
@@ -1595,7 +1595,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 7. Telemetry snapshot at /v1/adaptive (exact count of 3 routed :auto requests; manual passthrough bypassed router)
     const snap = await (await fetch(`${pBase}/v1/adaptive`)).json()
     assert.equal(snap.ok, true)
-    assert.equal(snap.version, 'v3.1.0')
+    assert.equal(snap.version, 'v3.1.1')
     assert.equal(snap.stats.total, 3)
   } finally {
     proxy.close()
@@ -1914,7 +1914,7 @@ test('[gating-3] cordis.patch.yml is portable (zero absolute paths) & package.js
   assert.ok(cordisYml.includes('kv-aware-effort-router'))
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '3.1.0')
+  assert.equal(pkg.version, '3.1.1')
   assert.deepEqual(pkg.dependencies, {})
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
 })

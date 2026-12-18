@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to `kv-aware-effort-router` are documented here.
+
+## [3.0.1] - 2026-12-18
+
+Comprehensive audit-driven reliability release addressing all 7 critical findings (`R1`–`R7`), 11 hardening items (`Y1`–`Y11`), and a real-DSH late-mount provider discovery bug.
+
+### Critical Fixes (`R1`–`R7`)
+- **R1 — OpenAI Chat & Responses `none` fast-path no longer deletes `reasoning_effort`/`reasoning`**: Deleting the parameter caused GPT-5 / o3 / o4-mini to revert to OpenAI's default `medium` effort (slower instead of faster). Logical `none` now maps to `'none'` on GPT-5.1+, `'minimal'` on base GPT-5 / mini / nano, and `'low'` on `o1`/`o3`/`o4-mini`/`codex`.
+- **R2 — Proxy defaults to `strictAutoMode=true`, never injects into unknown models, and respects all explicit client manual effort**:
+  - `DEFAULTS.strictAutoMode` and `standalone-proxy.mjs` CLI/server now default to `true` (opt-in only via `:auto`, `x-kv-auto: 1`, `?kvAuto=1`, or `effort: 'auto'`).
+  - Unrecognized/non-reasoning OpenAI-compatible models (`gpt-4o`, `gpt-4.1`, `kimi-k2-0905-preview`, etc.) resolve to dialect `'unknown'` and never receive injected `reasoning_effort` (and never receive unsupported `'max'`).
+  - Explicit client `reasoning_effort`, `reasoning.effort`, `thinking` (`enabled`/`disabled`/`adaptive`/`budget_tokens`), `output_config.effort`, `enable_thinking`, and `generationConfig.thinkingConfig` pass through byte-identically (`mutated: false`).
+- **R3 — True `lock-after-first-turn` primary strategy (`lockAfterFirstTurn: true`)**: Once Turn 1 selects a session's effort bucket, all subsequent turns stay locked regardless of token count (eliminating short-session `high → none → high` cache thrash), except explicit per-turn `#tag` overrides, bounded 2-error tool escalation, or opt-in conservative downshift on confirmed `cache_shared` upstreams.
+- **R4 — Explicit session identity priority & hash-collision guard**: Prefers DSH `options.sessionId`, HTTP `x-session-id` / `x-conversation-id`, `body.prompt_cache_key`, and `body.previous_response_id` before falling back to content hashing. Fallback hash mode includes a message-length + `call_id` collision guard so two unrelated sessions sharing the same first prompt never share tool-error escalation counts.
+- **R5 — DSH plugin now observes `options.system`, `options.tools`, `options.toolHistory`, `options.sessionId`, and bypasses auxiliary `options.purpose`**:
+  - Prepends `options.system` and accounts for `options.tools` + `options.toolHistory` during token estimation and routing (so a 120k-char system prompt accurately estimates `>30k` tokens and enters `kv_long_init_low` / `kv_cache_sticky`).
+  - Auxiliary requests where `options.purpose` is set (e.g., `session-title`, `compaction`) bypass routing completely without touching session state and sanitize `'auto'` to the upstream's default effort so upstream never receives literal `'auto'`.
+- **R6 — Anthropic Claude mid-tool-chain thinking guard & output headroom reserve**:
+  - Never turns `thinking` ON mid-tool-loop if the prior assistant `tool_use` turn lacks a leading `thinking` / `redacted_thinking` block; defers escalation cleanly to the next fresh user turn.
+  - Reserves at least `1024` output tokens (`budget_tokens <= max_tokens - 1024`) instead of clamping to `max_tokens - 1`, and omits `thinking` when `max_tokens < 2048`.
+- **R7 — Overhauled `kv-probe` methodology**:
+  - Anthropic probe places `cache_control: { type: 'ephemeral' }` on `messages` (multi-turn conversation prefix), not only `system`.
+  - Probes **both** `low ↔ high` (effort switch) and `off ↔ on` (thinking toggle), requiring both to be shared before declaring `cacheSafe: true`.
+  - OpenAI Chat reasoning models (`o1`/`o3`/`o4`/`gpt-5`/`codex`) send `max_completion_tokens` instead of `max_tokens`.
+  - Defaults to `repeats = 3` alternating trials (`A→A→B`, `B→B→A`, `A→A→B`) with fresh cold nonces and median aggregation.
+
+### Additional Hardening (`Y1`–`Y11` & Live DSH Verification)
+- **Y1**: Preserves outer `options.via` (`options.via ?? providerId`) in `dsh/index.js` and documents empirically verified `@liustack/modlens` coexistence behavior on text-only models.
+- **Y2**: `providerInfo()` returns documented `{ id, name }` only; wrapper tracking uses module-level `Set` + `Symbol` without depending on undocumented `LlmProviderInfo.__kv` or private `llm.adapters`.
+- **Y3**: Debounced (`sweepDebounceMs: 150`), self-mutation-guarded, incremental `llm/models-updated(providerId)` probing plus real-DSH late-mount fix (never permanently caches empty `listModels()` results on boot; listens to `settings/document-updated` and credential events).
+- **Y4**: Tracks `DUPLICATE_ADAPTER` ownership in `claimedElsewhere` without corrupting `registrations`.
+- **Y5**: Skips `thinkingConfig` injection on non-thinking Gemini models (`gemini-1.5-*`, `gemini-2.0-flash`); maps `gemini-3-pro` logical `none` to `'low'` (avoiding unsupported `'minimal'`).
+- **Y6**: Anthropic thinking guard skips enabling thinking when `tool_choice` forces tool use (`any`/`tool`) and cleans incompatible `top_k`, `top_p`, and non-1 `temperature`.
+- **Y7**: OpenAI Responses API treats `previous_response_id` as a continuation turn and tracks `resp_*` response IDs via a bounded LRU map in `standalone-proxy.mjs`.
+- **Y8**: Standalone proxy passes invalid JSON bodies through verbatim (instead of 502), aborts upstream `fetch` on client disconnect, strips both `x-kv-auto` and `x-adaptive-bypass` before forwarding, and strips stale `content-length` on streaming/decompressed responses.
+- **Y9**: Cold-start / TTL-expired mid-tool-chain recovery infers conservative effort from the initial user prompt with a `midRestartToolEffort` (`medium`) floor instead of silently dropping to `low`.
+- **Y10**: Natural-language Chinese override phrases (`深度分析`, `认真分析`, etc.) ignore fenced code blocks, inline code, blockquotes, quoted substrings, and log lines.
+- **Y11**: GLM-4.5+/5 and DeepSeek-V3.2 default to `thinking: { type: 'enabled' | 'disabled' }` instead of `enable_thinking`; fallback dialects never emit `'max'`.
+
+## [3.0.0] - 2026-12-18
+- Initial multi-protocol release (OpenAI Chat / Responses, Anthropic Messages, Google Gemini), native DSH Cordis plugin, and `kv-probe` CLI. Superseded by `3.0.1`.

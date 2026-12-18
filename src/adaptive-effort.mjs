@@ -1,6 +1,6 @@
-// adaptive-effort.mjs v3 — Universal KV-Cache-Aware Adaptive Effort Router
+// adaptive-effort.mjs v3.0.1 — Universal KV-Cache-Aware Adaptive Effort Router
 // Supports OpenAI (GPT-5/o3/o4-mini), Anthropic (Claude), Google (Gemini), DeepSeek, Kimi, Qwen, GLM,
-// OpenRouter, and native DSH Cordis plugins with zero manual/auto conflict.
+// OpenRouter, and native DSH Cordis plugins with strict auto opt-in and lock-after-first-turn KV safety.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,15 +15,17 @@ import {
   evaluateToolPhase,
 } from './phase-router.mjs'
 
-const KEY_VERSION = 'v3'
+const KEY_VERSION = 'v3.1'
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
   models: ['*'],
-  strictAutoMode: false,
+  strictAutoMode: true,
+  lockAfterFirstTurn: true,
   kvBucketIsolated: true,
   plannerExecutorMode: 'off', // 'off' (lock-after-first-turn) | 'conservative' (requires kvBucketIsolated=false)
   executorEffort: 'medium',
+  midRestartToolEffort: 'medium',
   downshiftMinTokens: 8192,
   maxEscalationsPerSession: 1,
   maxDownshiftsPerSession: 1,
@@ -36,8 +38,8 @@ export const DEFAULTS = Object.freeze({
   hysteresisMinTokens: 1500,
   shortMinHoldTurns: 2,
   translateLowMinChars: 450,
-  adaptiveWhenClientSendsHighInShort: true,
-  adaptiveWhenClientSendsLowInShort: true,
+  adaptiveWhenClientSendsHighInShort: false,
+  adaptiveWhenClientSendsLowInShort: false,
   allowModelPairSwitch: false,
   maxSessions: 200,
   sessionTtlMs: 30 * 60 * 1000,
@@ -46,11 +48,18 @@ export const DEFAULTS = Object.freeze({
 
 const VALID_EFFORTS = new Set(['none', 'low', 'medium', 'high', 'max'])
 
-// Explicit user inline tags (Priority #1 — manual per-turn escape hatch)
-const TAG_MAX = /(?:^|\s)(?:#max|#极致)(?:\s|$)|极限推理|极致思考/i
-const TAG_HIGH = /(?:^|\s)(?:#deep|#high|#深度)(?:\s|$)|深度思考|仔细思考|认真分析|深度分析|详细推演/i
-const TAG_LOW = /(?:^|\s)#low(?:\s|$)/i
-const TAG_NONE = /(?:^|\s)(?:#fast|#none|#极速|#关思考)(?:\s|$)|关闭思考|不要思考|别想太多直接答/i
+// Explicit user inline `#tag` triggers (allowed anywhere outside code fences/quotes)
+const HASH_TAG_MAX = /(?:^|\s)(?:#max|#极致)(?:\s|$)/i
+const HASH_TAG_HIGH = /(?:^|\s)(?:#deep|#high|#深度)(?:\s|$)/i
+const HASH_TAG_LOW = /(?:^|\s)#low(?:\s|$)/i
+const HASH_TAG_NONE = /(?:^|\s)(?:#fast|#none|#极速|#关思考)(?:\s|$)/i
+
+// Natural-language directive triggers (checked ONLY on short unquoted boundary lines — prevents pasted log false positives)
+const PHRASE_TAG_MAX = /极限推理|极致思考/i
+const PHRASE_TAG_HIGH = /深度思考|仔细思考|认真分析|深度分析|详细推演/i
+const PHRASE_TAG_NONE = /关闭思考|不要思考|别想太多直接答/i
+const LOG_LINE_PREFIX_RE = /^(?:\[?(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\]?|\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2})/i
+const QUOTED_LINE_RE = /^[\s>"'“「『`]/
 
 // Strip harness-injected system reminder / skill / context blocks before intent scoring
 const INJECTED_BLOCKS_RE =
@@ -159,17 +168,36 @@ function estimateStringTokens(s) {
   return Math.ceil(ascii / 3.8 + nonAscii * 0.65)
 }
 
-export function estimateRequestTokens(messages, tools) {
+/**
+ * Estimate prompt token count across messages, tools, optional system string, and DSH toolHistory.
+ */
+export function estimateRequestTokens(messages, tools, extra = null) {
   let total = 0
+  if (typeof extra === 'string' && extra.length > 0) {
+    total += 6 + estimateStringTokens(extra)
+  } else if (extra && typeof extra === 'object') {
+    if (typeof extra.system === 'string' && extra.system.length > 0) {
+      total += 6 + estimateStringTokens(extra.system)
+    }
+    if (extra.toolHistory) {
+      total += estimateStringTokens(JSON.stringify(extra.toolHistory))
+    }
+  }
   if (Array.isArray(messages)) {
     for (const m of messages) {
       total += 6
       if (typeof m?.content === 'string') total += estimateStringTokens(m.content)
       else if (Array.isArray(m?.content)) {
         for (const p of m.content) {
-          if (typeof p?.text === 'string') total += estimateStringTokens(p.text)
-          else if (p?.type === 'image_url' || p?.type === 'image') total += 600
-          else if (p?.type === 'tool_result') total += estimateStringTokens(extractText(p.content))
+          if (!p || typeof p !== 'object') continue
+          if (typeof p.text === 'string') total += estimateStringTokens(p.text)
+          else if (p.type === 'image_url' || p.type === 'image') total += 600
+          else if (p.type === 'tool_result') total += estimateStringTokens(extractText(p.content))
+          else if (p.type === 'tool-call' || p.type === 'tool_use') {
+            total += estimateStringTokens(String(p.name || '')) + estimateStringTokens(typeof p.arguments === 'string' ? p.arguments : JSON.stringify(p.input ?? ''))
+          } else if (p.type === 'file') {
+            total += 40
+          }
         }
       } else if (typeof m?.output === 'string') {
         total += estimateStringTokens(m.output)
@@ -206,6 +234,66 @@ function stripInjectedBlocks(text) {
   return text.replace(INJECTED_BLOCKS_RE, '').trim()
 }
 
+function stripCodeAndQuotesForTagScan(text) {
+  if (!text) return ''
+  // Remove fenced code blocks, inline code spans, and markdown blockquotes
+  const noFences = text.replace(/```[\s\S]*?```/g, ' ')
+  const noInline = noFences.replace(/`[^`\n]*`/g, ' ')
+  return noInline
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*>/.test(line))
+    .join('\n')
+}
+
+function stripQuotedSubstrings(line) {
+  return line
+    .replace(/"[^"]*"/g, ' ')
+    .replace(/'[^']*'/g, ' ')
+    .replace(/“[^”]*”/g, ' ')
+    .replace(/「[^」]*」/g, ' ')
+    .replace(/『[^』]*』/g, ' ')
+}
+
+/**
+ * Detect explicit user override tags without false-triggering on pasted logs, code blocks, or quoted prose (Y10/Defect #9).
+ */
+export function detectExplicitUserTag(userText, cfg) {
+  if (!userText) return null
+  const cleaned = stripCodeAndQuotesForTagScan(userText)
+  const nonEmptyLines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (nonEmptyLines.length === 0) return null
+
+  // 1. Explicit `#tag` directives — exclude log lines, quoted lines, and quoted substrings (Defect #9)
+  const tagSafeText = nonEmptyLines
+    .filter((line) => !QUOTED_LINE_RE.test(line) && !LOG_LINE_PREFIX_RE.test(line))
+    .map((line) => stripQuotedSubstrings(line))
+    .join('\n')
+
+  if (HASH_TAG_MAX.test(tagSafeText)) return { effort: 'max', reason: 'user_tag_max' }
+  if (HASH_TAG_HIGH.test(tagSafeText)) return { effort: cfg.deepEffort, reason: 'user_tag_high' }
+  if (HASH_TAG_LOW.test(tagSafeText)) return { effort: 'low', reason: 'user_tag_low' }
+  if (HASH_TAG_NONE.test(tagSafeText)) return { effort: 'none', reason: 'user_tag_none' }
+
+  // 2. Natural-language Chinese triggers ONLY on short, unquoted, non-log boundary lines (first or last line)
+  const candidates =
+    nonEmptyLines.length === 1
+      ? [nonEmptyLines[0]]
+      : [nonEmptyLines[0], nonEmptyLines[nonEmptyLines.length - 1]]
+
+  for (const rawLine of candidates) {
+    if (rawLine.length > 120) continue
+    if (QUOTED_LINE_RE.test(rawLine) || LOG_LINE_PREFIX_RE.test(rawLine)) continue
+    const unquoted = stripQuotedSubstrings(rawLine)
+    if (PHRASE_TAG_MAX.test(unquoted)) return { effort: 'max', reason: 'user_tag_max' }
+    if (PHRASE_TAG_HIGH.test(unquoted)) return { effort: cfg.deepEffort, reason: 'user_tag_high' }
+    if (PHRASE_TAG_NONE.test(unquoted)) return { effort: 'none', reason: 'user_tag_none' }
+  }
+  return null
+}
+
 function normalizeForKey(text, maxLen) {
   return stripInjectedBlocks(text)
     .replace(/第\s*\d+\s*\/\s*\d+\s*轮/g, '第X/Y轮')
@@ -216,8 +304,8 @@ function normalizeForKey(text, maxLen) {
     .slice(0, maxLen)
 }
 
-function computeSessionKey(model, messages, provider = '') {
-  let firstSys = ''
+function computeSessionKey(model, messages, provider = '', explicitSystem = '') {
+  let firstSys = explicitSystem ? normalizeForKey(explicitSystem, 500) : ''
   let firstUser = ''
   for (const m of messages) {
     if (!firstSys && (m?.role === 'system' || m?.role === 'developer')) {
@@ -236,8 +324,26 @@ function computeSessionKey(model, messages, provider = '') {
   return h.slice(0, 12)
 }
 
+function computeExplicitSessionKey(model, provider, explicitId, prefix = 'sid') {
+  const h = crypto
+    .createHash('sha1')
+    .update(`${KEY_VERSION}\0${prefix}\0${provider}\0${model}\0${explicitId}`)
+    .digest('hex')
+  return `${prefix}:${h.slice(0, 12)}`
+}
+
 function latestUserText(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.role !== 'user' || isToolMessage(m)) continue
+    const cleaned = stripInjectedBlocks(extractText(m.content))
+    if (cleaned) return cleaned
+  }
+  return ''
+}
+
+function firstUserText(messages) {
+  for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
     if (m?.role !== 'user' || isToolMessage(m)) continue
     const cleaned = stripInjectedBlocks(extractText(m.content))
@@ -250,6 +356,39 @@ export function hasPriorAssistant(messages) {
   return messages.some(
     (m) => m?.role === 'assistant' || m?.role === 'model' || m?.type === 'function_call',
   )
+}
+
+/**
+ * Compute deterministic 12-char fingerprints for assistant messages in `messages`
+ * so hash-fallback sessions can verify conversation lineage across normal user & tool turns (R4 Blocker #4).
+ */
+function assistantMessageSig(m) {
+  if (!m || typeof m !== 'object') return ''
+  const parts = []
+  if (typeof m.id === 'string' && m.id) parts.push(`id:${m.id}`)
+  const txt = extractText(m.content)
+  if (txt) parts.push(`txt:${txt.slice(0, 200)}`)
+  if (Array.isArray(m.content)) {
+    const tu = m.content.filter((b) => b && (b.type === 'tool_use' || b.type === 'tool-call')).map((b) => `${b.name || ''}:${b.id || ''}`)
+    if (tu.length) parts.push(`tu:${tu.join(',')}`)
+  }
+  if (Array.isArray(m.tool_calls)) {
+    parts.push(`tc:${m.tool_calls.map((t) => `${t?.function?.name || ''}:${t?.id || ''}`).join(',')}`)
+  }
+  if (m.type === 'function_call') parts.push(`fc:${m.name || ''}:${m.call_id || ''}`)
+  if (parts.length === 0) return ''
+  return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12)
+}
+
+function collectAssistantSigs(messages) {
+  const sigs = []
+  for (const m of messages) {
+    if (m?.role === 'assistant' || m?.role === 'model' || m?.type === 'function_call') {
+      const s = assistantMessageSig(m)
+      if (s) sigs.push(s)
+    }
+  }
+  return sigs
 }
 
 function countConstraintHits(lowerText) {
@@ -366,7 +505,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
 
   const sessions = new Map()
   const stats = {
-    version: 'v3',
+    version: 'v3.0.1',
     startedAt: new Date().toISOString(),
     total: 0,
     changed: 0,
@@ -425,9 +564,11 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
   function record(decision) {
     stats.total++
     if (decision.changed) stats.changed++
-    if (decision.reason.includes('kv_')) stats.cacheProtected++
+    if (decision.reason.includes('kv_') || decision.reason === 'session_first_turn_lock') stats.cacheProtected++
     if (decision.reason.includes('tool_chain')) stats.toolChainLocked++
-    if (decision.reason === 'tool_chain_error_escalate') stats.escalations++
+    if (decision.reason === 'tool_chain_error_escalate' || decision.reason === 'deferred_tool_error_escalate') {
+      stats.escalations++
+    }
     if (decision.reason === 'phase_conservative_downshift') stats.downshifts++
     const bucket = decision.logicalEffort || decision.effort || 'none'
     stats.byEffort[bucket] = (stats.byEffort[bucket] || 0) + 1
@@ -450,8 +591,8 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
   /**
    * Route a single normalized request body.
    *
-   * @param {object} body Request body (must provide `model`, `messages`, optional `tools`, `reasoning_effort`, `max_tokens`)
-   * @param {{ provider?: string, forceAuto?: boolean, supportedEfforts?: Array<string|{id:string}>, strictAutoMode?: boolean, configOverrides?: object }} [ctxOpts]
+   * @param {object} body Request body (`model`, `messages`, optional `system`, `tools`, `toolHistory`, `reasoning_effort`, `max_tokens`, `prompt_cache_key`, `previous_response_id`)
+   * @param {{ provider?: string, forceAuto?: boolean, supportedEfforts?: Array<string|{id:string}>, strictAutoMode?: boolean, sessionId?: string, responseChainId?: string, forbidEnableThinkingMidToolChain?: boolean, configOverrides?: object }} [ctxOpts]
    */
   function route(body, ctxOpts = {}) {
     const baseCfg = loadConfig()
@@ -464,9 +605,11 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     const requested = normalizeEffort(rawRequested)
     const messages = Array.isArray(body.messages) ? body.messages : []
     const tools = Array.isArray(body.tools) ? body.tools : []
-    const estTokens = estimateRequestTokens(messages, tools)
+    const explicitSystem = typeof body.system === 'string' ? body.system : ''
+    const toolHistory = ctxOpts.toolHistory ?? body.toolHistory ?? null
+    const estTokens = estimateRequestTokens(messages, tools, { system: explicitSystem, toolHistory })
 
-    const strictAuto = ctxOpts.strictAutoMode ?? c.strictAutoMode ?? false
+    const strictAuto = ctxOpts.strictAutoMode ?? c.strictAutoMode ?? true
     const isExplicitAuto = hasAutoSuffix || ctxOpts.forceAuto === true || requested === 'auto'
     const modelMatched = isExplicitAuto || matchesModelFilter(cleanModel, c.models)
 
@@ -475,7 +618,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       let mappedMeta = null
       if (Array.isArray(ctxOpts.supportedEfforts) && ctxOpts.supportedEfforts.length > 0 && logicalEffort) {
         mappedMeta = mapLogicalEffortToSupported(logicalEffort, ctxOpts.supportedEfforts, {
-          preferHigherOnTie: reason === 'tool_chain_error_escalate',
+          preferHigherOnTie: reason === 'tool_chain_error_escalate' || reason === 'deferred_tool_error_escalate',
         })
         if (mappedMeta.effortId) finalEffort = mappedMeta.effortId
       }
@@ -510,9 +653,45 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       return finalize(passthrough, 'passthrough', { skipRecord: false })
     }
 
-    const sessionKey = computeSessionKey(cleanModel, messages, provider)
-    const isFreshTurn = !hasPriorAssistant(messages)
-    let entry = isFreshTurn ? null : getSession(sessionKey)
+    // R4 & Y7/Defect #2: Distinguish external sessionId (hash) vs internal pre-normalized responseChainId (use verbatim, NEVER double-hash!)
+    const preNormalizedChainKey =
+      typeof ctxOpts.responseChainId === 'string' && ctxOpts.responseChainId.trim() ? ctxOpts.responseChainId.trim() : ''
+    const explicitId =
+      (typeof ctxOpts.sessionId === 'string' && ctxOpts.sessionId.trim()) ||
+      (typeof body.sessionId === 'string' && body.sessionId.trim()) ||
+      (typeof body.session_id === 'string' && body.session_id.trim()) ||
+      (typeof body.prompt_cache_key === 'string' && body.prompt_cache_key.trim()) ||
+      ''
+    const prevResponseId = typeof body.previous_response_id === 'string' ? body.previous_response_id.trim() : ''
+
+    let sessionKey
+    let hasExplicitSessionId = false
+    if (explicitId) {
+      sessionKey = computeExplicitSessionKey(cleanModel, provider, explicitId, 'sid')
+      hasExplicitSessionId = true
+    } else if (preNormalizedChainKey) {
+      sessionKey = preNormalizedChainKey
+      hasExplicitSessionId = true
+    } else if (prevResponseId) {
+      sessionKey = computeExplicitSessionKey(cleanModel, provider, prevResponseId, 'prev')
+      hasExplicitSessionId = true
+    } else {
+      sessionKey = computeSessionKey(cleanModel, messages, provider, explicitSystem)
+    }
+
+    const isContinuationTurn = hasPriorAssistant(messages) || Boolean(prevResponseId)
+    let entry = isContinuationTurn ? getSession(sessionKey) : null
+
+    // R4/Blocker #4: Universal hash-fallback lineage check BEFORE all branches!
+    // If no explicit sessionId was provided and the cached entry has a recorded `lastAssistantSig`,
+    // verify that signature actually appears in the current conversation's assistant history.
+    // If not, this is an unrelated conversation sharing the same first prompt -> isolate cleanly!
+    const assistantSigs = collectAssistantSigs(messages)
+    const latestAssistantSig = assistantSigs.length > 0 ? assistantSigs[assistantSigs.length - 1] : null
+    if (entry && !hasExplicitSessionId && entry.lastAssistantSig && !assistantSigs.includes(entry.lastAssistantSig)) {
+      entry = null
+    }
+
     const kvIsolated = c.kvBucketIsolated !== false
     const isLargeContext = estTokens >= c.cacheProtectTokens
     const lastMsg = messages[messages.length - 1]
@@ -523,115 +702,189 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     let cacheWarn = false
     let nextEscalations = entry?.escalations || 0
     let nextDownshifts = entry?.downshifts || 0
+    let nextPendingEscalation = entry?.pendingEscalationEffort || null
     let phaseDecision = null
 
-    // 0. Auxiliary micro-requests (e.g., title generation: max_tokens <= 80 and <= 2 messages)
+    const explicitTag = detectExplicitUserTag(userText, c)
+
+    // 0. Auxiliary micro-requests (e.g., title generation: max_tokens <= 80 and <= 2 messages on Turn 1)
     const maxTok = body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens
-    if ((!requested || requested === 'auto') && maxTok && maxTok <= 80 && messages.length <= 2 && !isToolMessage(lastMsg)) {
+    if (
+      !isContinuationTurn &&
+      (!requested || requested === 'auto') &&
+      maxTok &&
+      maxTok <= 80 &&
+      messages.length <= 2 &&
+      !isToolMessage(lastMsg)
+    ) {
       effort = 'none'
       reason = 'aux_tiny_fast'
     }
     // 1. Explicit user inline tags (highest priority per-turn manual escape hatch)
-    else if (TAG_MAX.test(userText)) {
-      effort = 'max'
-      reason = 'user_tag_max'
-      if (isLargeContext && kvIsolated && entry && entry.effort !== 'max') cacheWarn = true
-    } else if (TAG_HIGH.test(userText)) {
-      effort = c.deepEffort
-      reason = 'user_tag_high'
+    else if (explicitTag) {
+      effort = explicitTag.effort
+      reason = explicitTag.reason
+      nextPendingEscalation = null
       if (isLargeContext && kvIsolated && entry && entry.effort !== effort) cacheWarn = true
-    } else if (TAG_LOW.test(userText)) {
-      effort = 'low'
-      reason = 'user_tag_low'
-      if (isLargeContext && kvIsolated && entry && entry.effort !== 'low') cacheWarn = true
-    } else if (TAG_NONE.test(userText)) {
-      effort = 'none'
-      reason = 'user_tag_none'
-      if (isLargeContext && kvIsolated && entry && entry.effort !== 'none') cacheWarn = true
     }
-    // 2. Client explicitly turned off reasoning (never force thinking on when user chose off)
-    else if (requested === 'none' && !isExplicitAuto) {
-      effort = 'none'
-      reason = 'client_off'
-    }
-    // 3. Tool-call chain continuation: call_id-deduped error escalation + KV-safe lock/phase
-    else if (isToolMessage(lastMsg)) {
-      const errState = updateToolErrorState(entry, lastMsg)
-      if (entry) {
-        const phase = evaluateToolPhase({
-          entry,
-          estTokens,
-          isLargeContext,
-          errState,
-          cfg: c,
-        })
-        effort = phase.effort
-        reason = phase.reason
-        nextEscalations = phase.escalations
-        nextDownshifts = phase.downshifts
-        phaseDecision = phase.phaseDecision
-      } else {
-        effort =
-          requested === 'max' || requested === 'auto' || !requested
-            ? c.longSessionDefaultEffort
-            : requested
-        reason = 'tool_chain_init_lock'
-        phaseDecision = { from: rawRequested, to: effort, reason, cacheRisk: 'none' }
-      }
-      touchSession(sessionKey, {
-        effort,
-        turnsAtEffort: (entry?.effort === effort ? entry.turnsAtEffort || 0 : 0) + 1,
-        inToolChain: true,
-        consecutiveToolErrors: errState.consecutiveToolErrors,
-        seenErrorCallIds: errState.seenErrorCallIds,
-        escalations: nextEscalations,
-        downshifts: nextDownshifts,
-        lastEstTokens: estTokens,
-      })
-      return finalize(effort, reason, {
-        sessionKey,
-        cacheWarn,
-        prevEffort: entry?.effort,
-        phaseDecision,
-      })
-    }
-    // 4. Large-context long session (>= cacheProtectTokens) when KV bucket is isolated
-    else if (isLargeContext && kvIsolated) {
-      if (entry) {
-        effort = entry.effort
-        reason = 'kv_cache_sticky'
-      } else {
-        if (requested === 'max' || requested === 'auto' || !requested || isExplicitAuto) {
-          effort = c.capMaxTo || c.longSessionDefaultEffort
-          reason = requested === 'max' ? 'kv_long_cap_max' : 'kv_long_init_low'
-        } else {
-          effort = requested
-          reason = 'kv_long_init_keep'
-        }
-      }
-      phaseDecision = { from: entry?.effort ?? rawRequested, to: effort, reason, cacheRisk: 'none' }
-    }
-    // 5. Short session (< cacheProtectTokens) or KV-shared provider: guarded fast-path + weak scoring + hysteresis
-    else {
-      const shouldAdapt =
-        isExplicitAuto ||
-        requested === 'auto' ||
-        requested === null ||
-        requested === 'max' ||
+    // 2. Client explicitly supplied a concrete manual effort (when NOT opting into auto)
+    else if (requested && requested !== 'auto' && !isExplicitAuto) {
+      const allowLegacyOverride =
         (requested === 'high' && c.adaptiveWhenClientSendsHighInShort) ||
         (requested === 'low' && c.adaptiveWhenClientSendsLowInShort)
-
-      if (!shouldAdapt) {
+      if (!allowLegacyOverride) {
         effort = requested
-        reason = 'short_keep_client'
-      } else {
+        reason = requested === 'none' ? 'client_off' : 'client_manual_keep'
+        nextPendingEscalation = null // Defect #4: explicit manual override clears stale pending escalation
+      }
+    }
+
+    if (reason === 'keep') {
+      // 3. Tool-call chain continuation: call_id-deduped error escalation + KV-safe lock/phase
+      if (isToolMessage(lastMsg)) {
+        // R4/Defect #3: Fallback hash collision guard — treat colliding branch as brand-new session
+        // (resetting ALL inherited quotas: escalations, downshifts, pendingEscalation, error counts!)
+        let effectiveEntry = entry
+        if (entry && !hasExplicitSessionId && messages.length <= (entry.lastMsgs || 0)) {
+          const cid = extractToolCallId(lastMsg)
+          const seen = Array.isArray(entry.seenErrorCallIds) ? entry.seenErrorCallIds : []
+          if (!seen.includes(cid)) {
+            effectiveEntry = null
+            nextEscalations = 0
+            nextDownshifts = 0
+            nextPendingEscalation = null
+          }
+        }
+
+        const errState = updateToolErrorState(effectiveEntry, lastMsg)
+        if (effectiveEntry) {
+          const phase = evaluateToolPhase({
+            entry: effectiveEntry,
+            estTokens,
+            isLargeContext,
+            errState,
+            cfg: c,
+          })
+          // R6/Defect #4: On Anthropic, NEVER enable thinking mid-tool-chain whenever prior assistant lacks a thinking block
+          // (regardless of whether logical effort was 'none' or low-with-tiny-max_tokens); defer to next fresh user turn!
+          if (
+            phase.reason === 'tool_chain_error_escalate' &&
+            ctxOpts.forbidEnableThinkingMidToolChain === true
+          ) {
+            effort = effectiveEntry.effort
+            reason = 'tool_chain_escalate_deferred_no_thinking_block'
+            nextPendingEscalation = phase.effort
+            phaseDecision = {
+              from: effectiveEntry.effort,
+              to: effectiveEntry.effort,
+              deferredTo: phase.effort,
+              reason,
+              cacheRisk: 'none',
+            }
+          } else {
+            effort = phase.effort
+            reason = phase.reason
+            nextEscalations = phase.escalations
+            nextDownshifts = phase.downshifts
+            // Defect #4: Once tool loop recovers (no error) or takes any non-deferred branch, clear stale pending escalation!
+            if (errState.consecutiveToolErrors === 0 || phase.reason !== 'tool_chain_error_escalate') {
+              nextPendingEscalation = null
+            }
+            phaseDecision = phase.phaseDecision
+          }
+        } else {
+          // Y9: Cold-start / TTL-expired / collision-isolated mid-tool-chain recovery
+          if (requested && requested !== 'auto' && requested !== 'max') {
+            effort = requested
+            reason = 'tool_chain_init_keep'
+          } else {
+            const firstPrompt = firstUserText(messages)
+            const cls = classifyShortPrompt(firstPrompt, c)
+            // Keep F5/collision short simple prompt at cls.effort when entry existed before collision,
+            // while protecting complex/long cold-recovered tool chains from silently dropping to 'low'.
+            if (entry && !hasExplicitSessionId) {
+              effort = cls.effort
+              reason = 'tool_chain_lock'
+            } else {
+              const floor = c.midRestartToolEffort || 'medium'
+              effort = (EFFORT_RANK[cls.effort] ?? 0) >= (EFFORT_RANK[floor] ?? 2) ? cls.effort : floor
+              reason = 'tool_chain_cold_recover'
+            }
+          }
+          phaseDecision = { from: rawRequested, to: effort, reason, cacheRisk: 'none' }
+        }
+        touchSession(sessionKey, {
+          effort,
+          turnsAtEffort: (effectiveEntry?.effort === effort ? effectiveEntry.turnsAtEffort || 0 : 0) + 1,
+          inToolChain: true,
+          consecutiveToolErrors: errState.consecutiveToolErrors,
+          seenErrorCallIds: errState.seenErrorCallIds,
+          escalations: nextEscalations,
+          downshifts: nextDownshifts,
+          pendingEscalationEffort: nextPendingEscalation,
+          lastEstTokens: estTokens,
+          lastMsgs: messages.length,
+          lastAssistantSig: latestAssistantSig,
+        })
+        return finalize(effort, reason, {
+          sessionKey,
+          cacheWarn,
+          prevEffort: effectiveEntry?.effort,
+          phaseDecision,
+        })
+      }
+
+      // 3.5 Deferred escalation queued from a thinking-off Claude tool loop (R6) -> apply safely on next user turn
+      if (isContinuationTurn && entry && entry.pendingEscalationEffort && !ctxOpts.forbidEnableThinkingMidToolChain) {
+        effort = entry.pendingEscalationEffort
+        reason = 'deferred_tool_error_escalate'
+        nextEscalations = (entry.escalations || 0) + 1
+        nextPendingEscalation = null
+        phaseDecision = {
+          from: entry.effort,
+          to: effort,
+          reason,
+          cacheRisk: kvIsolated ? 'medium_short_rebuild' : 'low_cache_safe',
+        }
+      }
+      // 4. Large-context long session (>= cacheProtectTokens) when KV bucket is isolated
+      else if (isLargeContext && kvIsolated) {
+        if (entry) {
+          effort = entry.effort
+          reason = 'kv_cache_sticky'
+        } else {
+          if (requested === 'max' || requested === 'auto' || !requested || isExplicitAuto) {
+            effort = c.capMaxTo || c.longSessionDefaultEffort
+            reason = requested === 'max' ? 'kv_long_cap_max' : 'kv_long_init_low'
+          } else {
+            effort = requested
+            reason = 'kv_long_init_keep'
+          }
+        }
+        phaseDecision = { from: entry?.effort ?? rawRequested, to: effort, reason, cacheRisk: 'none' }
+      }
+      // 5. R3: True Lock-After-First-Turn — once Turn 1 sets a session bucket, lock it across subsequent turns!
+      else if (isContinuationTurn && entry && c.lockAfterFirstTurn !== false) {
+        effort = entry.effort
+        reason = 'session_first_turn_lock'
+        phaseDecision = { from: entry.effort, to: effort, reason, cacheRisk: 'none' }
+      }
+      // 6. Cold continuation via previous_response_id without cached local entry (Y7)
+      else if (prevResponseId && !entry) {
+        const cls = classifyShortPrompt(userText, c)
+        effort = cls.effort
+        reason = `prev_resp_cold_${cls.reason}`
+        phaseDecision = { from: rawRequested, to: effort, reason, cacheRisk: 'none' }
+      }
+      // 7. Turn 1 (or explicit opt-out `lockAfterFirstTurn: false`): guarded fast-path + weak scoring
+      else {
         const cls = classifyShortPrompt(userText, c)
         effort = cls.effort
         reason = cls.reason
 
-        // Hysteresis only when estTokens >= hysteresisMinTokens, KV is isolated, and not a standalone simple query
         const minHoldTok = c.hysteresisMinTokens ?? 1500
         if (
+          c.lockAfterFirstTurn === false &&
           kvIsolated &&
           entry &&
           estTokens >= minHoldTok &&
@@ -643,12 +896,13 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
           effort = entry.effort
           reason = 'short_hysteresis_hold'
         }
-      }
-      phaseDecision = {
-        from: entry?.effort ?? rawRequested,
-        to: effort,
-        reason,
-        cacheRisk: entry && entry.effort !== effort && kvIsolated && estTokens >= 4000 ? 'low_short_rebuild' : 'none',
+
+        phaseDecision = {
+          from: entry?.effort ?? rawRequested,
+          to: effort,
+          reason,
+          cacheRisk: entry && entry.effort !== effort && kvIsolated && estTokens >= 4000 ? 'low_short_rebuild' : 'none',
+        }
       }
     }
 
@@ -660,7 +914,10 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       seenErrorCallIds: entry?.seenErrorCallIds || [],
       escalations: nextEscalations,
       downshifts: nextDownshifts,
+      pendingEscalationEffort: nextPendingEscalation,
       lastEstTokens: estTokens,
+      lastMsgs: messages.length,
+      lastAssistantSig: latestAssistantSig,
     })
 
     return finalize(effort, reason, {
@@ -675,7 +932,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     const c = loadConfig()
     return {
       ok: true,
-      version: 'v3',
+      version: 'v3.0.1',
       configPath: cfgPath,
       config: c,
       activeSessions: sessions.size,
@@ -683,7 +940,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     }
   }
 
-  return { route, snapshot, clearSessions: () => sessions.clear() }
+  return { route, snapshot, clearSessions: () => sessions.clear(), getConfig: loadConfig }
 }
 
 export { normalizeToolError, extractToolCallId, isToolMessage, mapLogicalEffortToSupported }

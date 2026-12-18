@@ -53,7 +53,7 @@ const suite = [
 let pass = 0
 let fail = 0
 for (const tc of suite) {
-  const d = router.route({ model, reasoning_effort: 'max', messages: [sys, { role: 'user', content: tc.text }] })
+  const d = router.route({ model, reasoning_effort: 'auto', messages: [sys, { role: 'user', content: tc.text }] })
   const ok = Array.isArray(tc.exp) ? tc.exp.includes(d.effort) : d.effort === tc.exp
   if (ok) pass++
   else {
@@ -62,7 +62,7 @@ for (const tc of suite) {
   }
 }
 
-// Micro-session hysteresis break + sessionKey invariance (T10)
+// Lock-after-first-turn invariance (T10 — v3.0.1 primary KV-safe strategy)
 const d10a = router.route({ model, reasoning_effort: 'auto', messages: [sys, { role: 'user', content: '简要给个高并发限流架构设计要点' }] })
 const d10b = router.route({
   model,
@@ -74,10 +74,10 @@ const d10b = router.route({
     { role: 'user', content: '好的，谢谢，端口默认是多少？' },
   ],
 })
-const ok10 = d10a.effort === 'high' && d10b.effort === 'none' && d10a.sessionKey === d10b.sessionKey
+const ok10 = d10a.effort === 'high' && d10b.effort === 'high' && d10b.reason === 'session_first_turn_lock' && d10a.sessionKey === d10b.sessionKey
 if (!ok10) {
   fail++
-  console.error(`FAIL | T10_HYST | r1=${d10a.effort} r2=${d10b.effort} sameKey=${d10a.sessionKey === d10b.sessionKey}`)
+  console.error(`FAIL | T10_LOCK | r1=${d10a.effort} r2=${d10b.effort} (${d10b.reason}) sameKey=${d10a.sessionKey === d10b.sessionKey}`)
 } else {
   pass++
 }

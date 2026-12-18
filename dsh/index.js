@@ -1,16 +1,15 @@
-// dsh/index.js — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
-// Automatically discovers EVERY configured DSH provider (OpenAI/GPT, Anthropic/Claude,
-// Google/Gemini, DeepSeek Official, WorkBuddy, Kimi, OpenRouter, custom llm-pi-ai relays)
-// and mounts a zero-conflict "<Provider> (Auto Effort)" wrapper group with a native
-// "Auto (KV-Aware)" reasoning effort option alongside all original manual effort levels.
+// dsh/index.js v3.0.1 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
+// Automatically discovers configured DSH providers and mounts "<Provider> (Auto Effort)" wrapper groups
+// with a native "Auto (KV-Aware)" reasoning effort option alongside all original manual effort levels.
 //
-// Zero-Conflict Guarantee:
+// Guarantees:
 // 1. Original upstream providers are NEVER modified.
-// 2. Inside a wrapped "(Auto Effort)" model, selecting any manual effort (off/low/medium/high/max)
-//    passes straight through to upstream with ZERO modification.
-// 3. Selecting "Auto (KV-Aware)" (the wrapper default) runs KV-Cache-Aware Adaptive Effort Routing
-//    and clamps the routed logical tier onto a verbatim upstream-declared effort ID.
+// 2. Manual selection of any concrete effort level (off/low/medium/high/max) passes straight through untouched.
+// 3. Auxiliary calls (`options.purpose` set, e.g. compaction/title) bypass routing cleanly (never forwarding literal 'auto').
+// 4. Main-conversation `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId` are all passed into routing.
+// 5. Outer `options.via` is preserved, `providerInfo()` returns pure `{ id, name }`, and discovery sweeps are debounced & incremental.
 
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
@@ -20,6 +19,7 @@ export const name = 'kv-aware-effort-router'
 export const inject = ['llm']
 
 export const KV_WRAPPED_SYMBOL = Symbol.for('kv-router.wrapped')
+const REGISTERED_WRAPPER_IDS = new Set()
 const WRAPPER_SUFFIX = '-auto'
 const AUTO_EFFORT_OPTION = Object.freeze({
   id: 'auto',
@@ -58,8 +58,7 @@ export function withAutoEffortModelInfo(upstreamInfo, wrapperProviderId) {
 
 /**
  * Shallow-only upstream source restoration.
- * NEVER deep-clones (no JSON.parse/stringify) and uses property descriptors so replayState,
- * own symbols, and non-enumerable properties survive 100% intact across multi-turn streams.
+ * Uses property descriptors so replayState, own symbols, non-enumerables, and #private class instances survive intact.
  */
 function cloneWithOverride(obj, key, value) {
   const descriptors = Object.getOwnPropertyDescriptors(obj)
@@ -82,11 +81,10 @@ export function restoreUpstreamSource(messages, wrapperId, upstreamId) {
   return changed ? out : messages
 }
 
-function shouldSkipProvider(info, id, config, ownProviders) {
+function shouldSkipProvider(id, config, ownProviders) {
   if (!id || typeof id !== 'string') return true
-  if (ownProviders.has(id)) return true
+  if (ownProviders.has(id) || REGISTERED_WRAPPER_IDS.has(id)) return true
   if (SKIP_WRAPPER_ID_RE.test(id)) return true
-  if (info && typeof info === 'object' && info.__kv?.role === 'wrapper') return true
   if (config.wrapOtherWrappers !== true && OTHER_WRAPPER_ID_RE.test(id)) return true
   if (Array.isArray(config.excludeProviders) && config.excludeProviders.includes(id)) return true
   if (Array.isArray(config.includeProviders) && config.includeProviders.length > 0 && !config.includeProviders.includes(id)) {
@@ -105,7 +103,17 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     return () => {}
   }
 
-  const configDir = config.configDir || path.join(os.homedir(), '.dsh')
+  const configDir = config.configDir !== undefined ? config.configDir : path.join(os.homedir(), '.dsh')
+  const logFile = configDir && config.auditLog !== false ? path.join(configDir, 'kv-router-dsh.log') : null
+  const emitAudit = (entry) => {
+    if (!logFile) return
+    try {
+      if (!fs.existsSync(configDir)) return
+      fs.appendFileSync(logFile, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n', 'utf8')
+    } catch {
+      // Never impact live streaming on logging failure
+    }
+  }
   const router =
     routerInstance ||
     createAdaptiveRouter(configDir, {
@@ -115,18 +123,26 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
 
   let active = true
   let retryTimer
+  let debounceTimer
   let retryStep = 0
+  let selfMutating = 0
   const RETRY_DELAYS_MS = [5_000, 30_000, 120_000]
+  const debounceMs = typeof config.sweepDebounceMs === 'number' ? config.sweepDebounceMs : 150
 
   const ownProviders = new Set()
-  const registrations = new Map() // upstreamId -> { providerId, registration, state }
+  const claimedElsewhere = new Set() // Y4: wrapperIds held by another registration (DUPLICATE_ADAPTER)
+  const registrations = new Map() // upstreamId -> { providerId, registration, state, adapter }
   const probing = new Set()
+  const probedCache = new Map() // upstreamId -> { hasAny: boolean }
 
   const deactivate = () => {
     active = false
     clearTimeout(retryTimer)
+    clearTimeout(debounceTimer)
     retryTimer = undefined
+    debounceTimer = undefined
     for (const [, current] of registrations) {
+      REGISTERED_WRAPPER_IDS.delete(current.providerId)
       try {
         if (typeof current.registration === 'function') current.registration()
       } catch {
@@ -135,7 +151,9 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     }
     registrations.clear()
     ownProviders.clear()
+    claimedElsewhere.clear()
     probing.clear()
+    probedCache.clear()
   }
 
   const activationCanCommit = () => {
@@ -166,24 +184,33 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
   const dropWrapper = (upstream, current) => {
     registrations.delete(upstream)
     ownProviders.delete(current.providerId)
+    REGISTERED_WRAPPER_IDS.delete(current.providerId)
+    probedCache.delete(upstream)
+    selfMutating++
     try {
       if (typeof current.registration === 'function') current.registration()
     } catch (error) {
       console.error(`[kv-aware-effort-router] failed to unregister ${current.providerId}: ${error}`)
+    } finally {
+      selfMutating--
     }
   }
 
   const registerWrapper = (upstream, providerId, displayName) => {
     if (!activationCanCommit()) return false
     if (registrations.has(upstream)) return true
+    if (claimedElsewhere.has(providerId)) {
+      if (isRouted(providerId)) return false
+      claimedElsewhere.delete(providerId)
+    }
 
     const state = { displayName, retryPolicyKey: undefined }
     const adapter = {
+      // Y2: Strictly match documented LlmProviderInfo { id, name } without undocumented extra fields
       providerInfo(provider) {
         return {
           id: provider,
           name: state.displayName,
-          __kv: { role: 'wrapper', target: upstream },
         }
       },
       providerRetryPolicy() {
@@ -240,40 +267,97 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
         if (typeof llm.imageRequestTarget === 'function') {
           return llm.imageRequestTarget(upstream, model, image)
         }
+        if (image && typeof image === 'object') {
+          return { width: image.width, height: image.height, maxBytes: image.bytes }
+        }
         return undefined
       },
       stream(options) {
         return (async function* () {
           const messages = restoreUpstreamSource(options.messages, providerId, upstream)
           const requestedEffort = options.reasoningEffort
+          // Y1: Preserve outer wrapper's `via` if already set (prevents double-counting with modlens)
+          const forwardedVia = options.via ?? providerId
 
-          // ZERO-CONFLICT MANUAL PASSTHROUGH:
-          // If the user explicitly picked any concrete effort level in the UI (not 'auto'),
-          // forward verbatim to upstream without invoking the adaptive router!
-          if (requestedEffort !== undefined && requestedEffort !== 'auto') {
+          // R5: Auxiliary request (`options.purpose` non-empty, e.g. compaction/title) bypasses routing completely.
+          // If reasoningEffort was 'auto', map cleanly to upstream defaultEffort so upstream never receives literal 'auto'.
+          if (typeof options.purpose === 'string' && options.purpose.trim() !== '') {
+            let passthroughEffort = requestedEffort
+            if (passthroughEffort === 'auto') {
+              try {
+                const upstreamInfo = await llm.resolveModelInfo(upstream, options.model, options.signal)
+                const fallbackDefault = upstreamInfo?.reasoning?.defaultEffort
+                passthroughEffort = fallbackDefault && fallbackDefault !== 'auto' ? fallbackDefault : undefined
+              } catch {
+                passthroughEffort = undefined
+              }
+            }
+            emitAudit({
+              event: 'stream',
+              mode: 'purpose_passthrough',
+              provider: providerId,
+              upstream,
+              model: options.model,
+              sessionId: options.sessionId || null,
+              purpose: options.purpose,
+              requestedEffort: requestedEffort ?? null,
+              targetEffort: passthroughEffort ?? null,
+              via: forwardedVia,
+            })
             yield* llm.stream({
               ...options,
               provider: upstream,
               messages,
-              via: providerId,
+              reasoningEffort: passthroughEffort,
+              via: forwardedVia,
             })
             return
           }
 
-          // AUTO MODE: resolve upstream model's exact declared efforts and route safely
+          // ZERO-CONFLICT MANUAL PASSTHROUGH:
+          // If user picked any concrete effort level in UI (not 'auto'), forward verbatim without invoking router.
+          if (requestedEffort !== undefined && requestedEffort !== 'auto') {
+            emitAudit({
+              event: 'stream',
+              mode: 'manual_passthrough',
+              provider: providerId,
+              upstream,
+              model: options.model,
+              sessionId: options.sessionId || null,
+              requestedEffort,
+              targetEffort: requestedEffort,
+              via: forwardedVia,
+            })
+            yield* llm.stream({
+              ...options,
+              provider: upstream,
+              messages,
+              via: forwardedVia,
+            })
+            return
+          }
+
+          // AUTO MODE (main conversation): pass options.system, options.tools, options.toolHistory, and options.sessionId!
           const upstreamInfo = await llm.resolveModelInfo(upstream, options.model, options.signal)
           const supportedEfforts = upstreamInfo?.reasoning?.efforts || []
+          const routingMessages =
+            typeof options.system === 'string' && options.system.length > 0
+              ? [{ role: 'system', content: options.system }, ...messages]
+              : messages
+
           const decision = router.route(
             {
               model: options.model,
-              messages,
+              messages: routingMessages,
               tools: options.tools,
+              toolHistory: options.toolHistory,
               max_tokens: options.maxTokens,
               reasoning_effort: 'auto',
             },
             {
               provider: upstream,
               forceAuto: true,
+              sessionId: typeof options.sessionId === 'string' ? options.sessionId : undefined,
               supportedEfforts,
             },
           )
@@ -284,18 +368,34 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
             targetEffort = fallback.effortId ?? upstreamInfo?.reasoning?.defaultEffort
           }
 
+          emitAudit({
+            event: 'stream',
+            mode: 'auto_routed',
+            provider: providerId,
+            upstream,
+            model: options.model,
+            sessionId: options.sessionId || null,
+            sessionKey: decision.sessionKey,
+            requestedEffort: requestedEffort ?? 'auto',
+            logicalEffort: decision.logicalEffort,
+            targetEffort,
+            reason: decision.reason,
+            estTokens: decision.estTokens,
+            msgs: decision.msgs,
+            via: forwardedVia,
+          })
+
           yield* llm.stream({
             ...options,
             provider: upstream,
             messages,
             reasoningEffort: targetEffort,
-            via: providerId,
+            via: forwardedVia,
           })
         })()
       },
     }
 
-    // Non-enumerable symbol marker to guarantee cross-plugin double-wrap immunity
     Object.defineProperty(adapter, KV_WRAPPED_SYMBOL, {
       value: upstream,
       enumerable: false,
@@ -303,17 +403,27 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
       writable: false,
     })
 
+    selfMutating++
     try {
       const registration = llm.registerAdapter([providerId], adapter)
       registrations.set(upstream, { providerId, registration, state, adapter })
       ownProviders.add(providerId)
+      REGISTERED_WRAPPER_IDS.add(providerId)
+      emitAudit({ event: 'register', provider: providerId, upstream, displayName })
       return true
     } catch (error) {
       const duplicate =
         error?.code === 'DUPLICATE_ADAPTER' || /\balready registered\b|\bduplicate (adapter|provider)\b/i.test(String(error))
-      if (duplicate) return true
+      if (duplicate) {
+        // Y4: Explicitly record duplicate ownership instead of pretending we hold the registration
+        claimedElsewhere.add(providerId)
+        console.error(`[kv-aware-effort-router] ${providerId} already registered by another holder; tracking as claimedElsewhere`)
+        return false
+      }
       console.error(`[kv-aware-effort-router] registerAdapter skipped for ${providerId}: ${error}`)
       return false
+    } finally {
+      selfMutating--
     }
   }
 
@@ -330,21 +440,29 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     if (current.state.displayName === displayName && current.state.retryPolicyKey === nextPolicyKey) return
     const prevName = current.state.displayName
     current.state.displayName = displayName
+    selfMutating++
     try {
       current.registration.replace([current.providerId])
     } catch {
       current.state.displayName = prevName
       if (!isRouted(current.providerId)) dropWrapper(upstream, current)
+    } finally {
+      selfMutating--
     }
   }
 
   const probeUpstreamHasRoutableModel = async (upstream) => {
     const models = await llm.listModels(upstream)
-    if (!Array.isArray(models) || models.length === 0) return { ok: true, hasAny: false }
-    const resolved = await Promise.allSettled(models.map((m) => llm.resolveModelInfo(upstream, m.id)))
-    for (const r of resolved) {
-      if (r.status === 'fulfilled' && hasRoutableEfforts(r.value)) {
-        return { ok: true, hasAny: true }
+    if (!Array.isArray(models) || models.length === 0) return { ok: false, hasAny: false, empty: true }
+    // Short-circuit on first routable model (Y3)
+    for (const m of models) {
+      try {
+        const info = await llm.resolveModelInfo(upstream, m.id)
+        if (hasRoutableEfforts(info)) {
+          return { ok: true, hasAny: true }
+        }
+      } catch {
+        // skip unresolvable model
       }
     }
     return { ok: true, hasAny: false }
@@ -356,12 +474,12 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     retryTimer = setTimeout(() => {
       retryTimer = undefined
       retryStep += 1
-      void sweep()
+      void sweep({ forceRefresh: true })
     }, RETRY_DELAYS_MS[retryStep])
     retryTimer.unref?.()
   }
 
-  const sweepBody = async () => {
+  const sweepBody = async ({ targetProvider = null, forceRefresh = false } = {}) => {
     if (!activationCanCommit()) return false
     if (typeof llm.listProviders !== 'function') return false
 
@@ -372,6 +490,11 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     const availableIds = new Set(providers.map(idOf).filter(Boolean))
     let unresolved = false
 
+    // Release claimedElsewhere entries whose external holder vanished
+    for (const pid of [...claimedElsewhere]) {
+      if (!availableIds.has(pid)) claimedElsewhere.delete(pid)
+    }
+
     // 1. Diff-unregister wrappers whose upstream vanished
     for (const [upstream, current] of [...registrations.entries()]) {
       if (!active) return false
@@ -380,38 +503,50 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
       }
     }
 
-    // 2. Discover & reconcile active upstreams
+    // 2. Discover & reconcile target or active upstreams (Y3: incremental!)
     for (const info of providers) {
       if (!active) return false
       const id = idOf(info)
-      if (shouldSkipProvider(info, id, config, ownProviders)) continue
+      if (targetProvider && id !== targetProvider) continue
+      if (shouldSkipProvider(id, config, ownProviders)) continue
       if (probing.has(id)) continue
-
-      // Check existing adapter object symbol if runtime exposes adapters map
-      const existingAdapter = llm.adapters?.get?.(id)?.adapter
-      if (existingAdapter && existingAdapter[KV_WRAPPED_SYMBOL]) continue
 
       const baseName = (typeof info === 'string' ? undefined : info?.name) ?? id
       const wrapperName = `${baseName} (Auto Effort)`
       const wrapperId = `${id}${WRAPPER_SUFFIX}`
 
-      probing.add(id)
-      let probe
-      try {
-        probe = await probeUpstreamHasRoutableModel(id)
-      } catch {
+      // Skip re-probing already-evaluated providers on unrelated adapters-updated events unless forced/targeted
+      const needsProbe = forceRefresh || Boolean(targetProvider) || !probedCache.has(id)
+      let probe = probedCache.get(id)
+
+      if (needsProbe) {
+        probing.add(id)
+        try {
+          probe = await probeUpstreamHasRoutableModel(id)
+          if (probe.ok) {
+            probedCache.set(id, probe)
+          } else {
+            // Provider returned 0 models (still initializing) -> do NOT cache negative result; retry on backoff
+            probedCache.delete(id)
+            unresolved = true
+            probing.delete(id)
+            continue
+          }
+        } catch (err) {
+          probing.delete(id)
+          unresolved = true
+          emitAudit({ event: 'probe_error', provider: id, error: String(err?.message || err) })
+          continue
+        }
         probing.delete(id)
-        unresolved = true
-        continue
       }
-      probing.delete(id)
 
       if (!activationCanCommit()) return false
 
-      if (!probe.hasAny) {
-        // Upstream dropped below 2 efforts: actively unregister stale wrapper
+      if (!probe?.hasAny) {
         const current = registrations.get(id)
         if (current) dropWrapper(id, current)
+        emitAudit({ event: 'skip_no_routable_efforts', provider: id })
         continue
       }
 
@@ -425,11 +560,11 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     return unresolved
   }
 
-  const sweep = () => {
+  const sweep = (opts = {}) => {
     sweepChain = sweepChain.then(async () => {
       if (!active) return
       try {
-        const unresolved = await sweepBody()
+        const unresolved = await sweepBody(opts)
         if (unresolved) scheduleRetry()
       } catch (error) {
         if (active) {
@@ -441,21 +576,55 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
     return sweepChain
   }
 
-  const onAdaptersUpdated = () => {
-    retryStep = 0
-    void sweep()
+  const scheduleSweep = (opts = {}) => {
+    if (!active || selfMutating > 0) return
+    if (debounceMs <= 0) {
+      return sweep(opts)
+    }
+    clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined
+      void sweep(opts)
+    }, debounceMs)
+    debounceTimer.unref?.()
   }
 
-  void sweep()
+  const onAdaptersUpdated = () => {
+    if (selfMutating > 0) return
+    retryStep = 0
+    // Invalidate negative cache entries on topology updates so late-loading providers (e.g. llm-pi-ai) get picked up
+    for (const [k, v] of [...probedCache.entries()]) {
+      if (!v?.hasAny) probedCache.delete(k)
+    }
+    return scheduleSweep({})
+  }
+
+  const onModelsUpdated = (providerId) => {
+    if (selfMutating > 0) return
+    retryStep = 0
+    if (typeof providerId === 'string' && providerId) {
+      probedCache.delete(providerId)
+      return scheduleSweep({ targetProvider: providerId, forceRefresh: true })
+    }
+    probedCache.clear()
+    return scheduleSweep({ forceRefresh: true })
+  }
+
+  void sweep({ forceRefresh: true })
   if (typeof ctx.on === 'function') {
     ctx.on('llm/adapters-updated', onAdaptersUpdated)
-    ctx.on('llm/models-updated', onAdaptersUpdated)
+    ctx.on('llm/models-updated', onModelsUpdated)
+    ctx.on('settings/document-updated', onAdaptersUpdated)
+    ctx.on('credentials/record-updated', onAdaptersUpdated)
+    ctx.on('credentials/reference-updated', onAdaptersUpdated)
+    ctx.on('dispose', deactivate)
   }
 
   return Object.assign(deactivate, {
-    sweep,
+    sweep: (opts) => sweep({ forceRefresh: true, ...(opts || {}) }),
     router,
     registrations,
+    claimedElsewhere,
   })
 }
 
@@ -473,4 +642,3 @@ export { createAdaptiveRouter, estimateRequestTokens, classifyShortPrompt, strip
 export { mapLogicalEffortToSupported, extractSupportedEffortIds } from '../src/effort-map.mjs'
 export { adaptHttpRequest, detectProtocol, parseGeminiRequestUrl } from '../src/provider-adapters.mjs'
 export { runLiveKvProbe, analyzeProbeResult, extractNormalizedUsage } from '../src/kv-probe-core.mjs'
-

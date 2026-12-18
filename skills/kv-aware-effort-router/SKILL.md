@@ -1,60 +1,47 @@
 ---
 name: kv-aware-effort-router
-description: Universal KV-cache-aware adaptive reasoning-effort router and anti-overthinking kit for DeepSeek Harness (DSH), OpenAI GPT/o-series, Anthropic Claude, Google Gemini, DeepSeek, Kimi, Qwen, and custom APIs. Use when the user wants to stop overthinking latency, add an Auto (KV-Aware) effort level in DSH for any API provider, probe upstream KV cache bucket isolation, or install/configure the zero-conflict multi-protocol proxy.
+description: KV-cache-aware adaptive reasoning-effort router and anti-overthinking kit for DeepSeek Harness (DSH), OpenAI GPT/o-series, Anthropic Claude, Google Gemini, DeepSeek, Kimi, Qwen, GLM, and custom APIs. Use when the user wants to stop overthinking latency, add an Auto (KV-Aware) effort level in DSH for configured API providers, probe upstream KV cache bucket isolation, or run the opt-in multi-protocol proxy.
 ---
 
-# KV-Aware Adaptive Effort Router (v3)
+# KV-Aware Adaptive Effort Router (v3.0.1)
 
-Eliminate 15–50s overthinking latency on simple questions while protecting **90%–99% KV Prefix Cache hit rates** on long agentic sessions — across **GPT, Claude, Gemini, DeepSeek, Kimi, Qwen, OpenRouter, and custom APIs**, with **zero conflict** against manual effort selection.
+Reduce overthinking latency on simple questions while protecting KV Prefix Cache hit rates via **lock-after-first-turn** routing — across DSH providers and 4 HTTP protocols, with strict opt-in semantics so manual effort choices are respected.
 
 ## Choose the Best Integration Path
 
-### Path A: Native DSH Cordis Plugin (Recommended for DeepSeek Harness Desktop & `dsh web`)
-Works automatically for **every provider configured in DSH** (OpenAI/GPT, Anthropic/Claude, Google/Gemini, DeepSeek Official, WorkBuddy, Kimi, custom relays) without running any external proxy:
+### Path A: Native DSH Cordis Plugin (Live-Verified in DeepSeek Harness)
+1. Install into the target DSH profile:
+   - **`dsh web`**: `dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router`
+   - **DSH Desktop**: Plugins → Add Plugin → `github:hollow-flow/kv-aware-effort-router` (or local folder) → Enable & reload.
+2. Behavior after reload:
+   - Reasoning-capable providers (`>= 2` efforts) gain a sibling **`<Provider> (Auto Effort)`** group with **`Auto (KV-Aware)`** at the top alongside all original manual levels (`Off` / `Low` / `High` / `Max`).
+   - Selecting any manual level bypasses the router verbatim. Auxiliary calls (`options.purpose` set, e.g. `session-title`, `compaction`) bypass routing cleanly without sending literal `'auto'`.
+   - Reads `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`. Writes non-sensitive audit telemetry to `~/.dsh/kv-router-dsh.log`.
+   - **Note on `@liustack/modlens` coexistence**: On text-only models (e.g., `DeepSeek-V4-Pro` under `deepseek-account`), `modlens` will also wrap `deepseek-account-auto` unless `modlens` uses `discover` or this plugin uses `excludeProviders`. Multimodal providers (`WorkBuddy`, `Kimi`) are unaffected.
 
-1. Install the package into the user's DSH profile:
-   - **DSH Desktop**: Plugins → Add Plugin → install `github:hollow-flow/kv-aware-effort-router` (or local folder / release `.tgz`) → Enable.
-   - **`dsh web`**:
-     ```sh
-     dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router
-     ```
-2. Reload DSH. Every provider with models supporting `>= 2` reasoning effort levels automatically gains a sibling **`<Provider> (Auto Effort)`** group in the model selector:
-   - Select **`Auto (KV-Aware)`** (default on the wrapper) → adaptive routing + KV-cache bucket protection + automatic 2-error tool-chain escalation.
-   - Select any concrete level (`off` / `low` / `medium` / `high` / `max`) → **100% strict passthrough**, zero conflict!
-   - Original upstream providers remain completely untouched.
-
-### Path B: Universal Multi-Protocol Standalone Proxy (Claude Code, Codex, Cursor, Cline, Custom DSH `baseURL`)
-Supports all 4 major protocols with zero external npm dependencies:
-- **OpenAI Chat Completions** (`/v1/chat/completions`) — GPT-5, o3, o4-mini, DeepSeek, Kimi, Qwen (`enable_thinking`), OpenRouter
-- **OpenAI Responses API** (`/v1/responses`) — GPT-5, o3, o4-mini, Codex
-- **Anthropic Messages API** (`/v1/messages`) — Claude Sonnet / Opus (`thinking.budget_tokens` & `output_config.effort`)
-- **Google Gemini API** (`/v1beta/models/<model>:generateContent` & `:streamGenerateContent`) — Gemini 2.5 / 3.x
-
-Start single-upstream or multi-upstream proxy:
+### Path B: Opt-In 4-Protocol Standalone Proxy (Default `STRICT_AUTO_MODE=1`)
+Supports OpenAI Chat (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic Messages (`/v1/messages`), and Google Gemini (`:generateContent` / `:streamGenerateContent`) with zero npm dependencies:
 ```sh
-# Single upstream (strict zero-conflict `:auto` suffix mode optional via STRICT_AUTO_MODE=1)
+# Single upstream (STRICT_AUTO_MODE=1 by default — plain requests pass through byte-identically)
 UPSTREAM_BASE_URL=https://api.openai.com/v1 PORT=18778 node src/standalone-proxy.mjs
 
-# Multi-upstream unified gateway
+# Multi-upstream gateway
 UPSTREAMS_JSON='{"/openai":"https://api.openai.com/v1","/anthropic":"https://api.anthropic.com","/gemini":"https://generativelanguage.googleapis.com"}' PORT=18778 node src/standalone-proxy.mjs
 ```
-- **Zero-conflict `:auto` isolation**: send `gpt-5:auto` or `claude-sonnet-4-6:auto` in JSON body (or `x-kv-auto: 1` / `?kvAuto=1` for Gemini URLs). With `STRICT_AUTO_MODE=1`, plain model IDs pass through byte-for-byte untouched.
-- **Per-turn inline escape hatches** (priority #1): `#fast` (`none`), `#low`, `#deep` (`high`), `#max`.
+- Opt into routing via `:auto` suffix (`gpt-5:auto`, `claude-sonnet-4-6:auto`), `x-kv-auto: 1`, or `?kvAuto=1`.
+- Non-opted requests, explicit client manual effort/thinking params, unknown/non-reasoning models (`gpt-4o`), and invalid JSON bodies pass through untouched.
+- Send `x-session-id` (or `prompt_cache_key` / `previous_response_id`) for strict per-session locking.
+- OpenAI/Anthropic/Gemini/GLM/Qwen protocol adapters are verified against official API docs and offline unit/loopback tests (run `kv-probe` before relying on them against a new commercial key).
 
-### Path C: Empirically Probe Any Upstream's KV Cache Isolation (2 Seconds + Auto-Write Config)
-Before enabling cross-effort downshifting on a new provider, verify empirically whether switching effort wipes its KV Prefix Cache and automatically write the safe profile into `adaptive-effort.json`:
+### Path C: Multi-Trial Alternating KV-Cache Bucket Probe
 ```sh
-node bin/kv-probe.mjs --base-url https://your-provider/v1 --model your-model --api-key "$API_KEY" --write-config src/adaptive-effort.json
+node bin/kv-probe.mjs --base-url https://your-provider/v1 --model your-model --api-key "$API_KEY" --repeats 3 --write-config src/adaptive-effort.json
 ```
-- `cacheSafe: false` (`kvBucketIsolated: true`) → automatically locks `plannerExecutorMode: "off"` + `cacheProtectTokens: 24000`.
-- `cacheSafe: true` (`kvBucketIsolated: false`) → automatically enables `plannerExecutorMode: "conservative"`.
-- **Important**: On `cache_isolated_by_effort` upstreams, the value of `Auto` mode is **first-turn right-sizing + zero cache thrash + 2-error escalation**, NOT mid-session effort downshifting.
+- Tests **both** `low↔high` and `off↔on` transitions over `>= 3` alternating trials with fresh cold nonces.
+- Anthropic probes place `cache_control` on `messages` (multi-turn prefix); OpenAI Chat reasoning probes use `max_completion_tokens`.
+- On `cache_isolated_by_effort` upstreams, `Auto` wins via first-turn bucket accuracy + lock-after-first-turn zero cache thrash + bounded 2-error tool escalation (NOT mid-session downshifting).
 
-## Companion Anti-Overthink Behavior Rules
-Copy `rules/AGENTS.md` to `~/.dsh/AGENTS.md` (or merge with existing workspace instructions) so simple queries also avoid 1,000-word filler essays:
-- Answer-first sentence; ≤ 3 lines for simple factual/path/command lookups.
-- Only enter full multi-section architectural planning for genuinely complex tasks.
-
-## Verification Checklist
-1. Run `npm test` — confirm **100% pass (0 failed)** across router, effort-map fuzzing, phase state machine, all 4 protocol adapters, proxy loopback E2E, and DSH plugin lifecycle tests.
-2. Check live telemetry at `GET http://127.0.0.1:18778/v1/adaptive` (proxy mode) or verify `Auto (KV-Aware)` appears at the top of the effort picker in DSH (plugin mode).
+## Companion Rules & Verification
+1. Optionally merge `rules/AGENTS.md` into `~/.dsh/AGENTS.md` for concise simple replies.
+2. Run `npm test` and verify all suites pass (`tests/v3-suite.test.mjs`, `tests/router.test.mjs`, `tests/repro-v301.test.mjs`).
+3. Verify `GET http://127.0.0.1:18778/v1/adaptive` (proxy mode) or verify `Auto (KV-Aware)` at the top of the DSH effort selector and check `~/.dsh/kv-router-dsh.log` (plugin mode).

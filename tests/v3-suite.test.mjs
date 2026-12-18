@@ -360,18 +360,18 @@ test('[core] DSH tool call retry with same call_id does NOT escalate prematurely
   const sys = { role: 'system', content: 'coding assistant' }
   const u1 = { role: 'user', content: '帮我写个脚本解析 JSON' }
   const a1 = { role: 'assistant', content: 'running tool' }
-  const d1 = r.route({ model: 'gpt-5', messages: [sys, u1] })
+  const d1 = r.route({ model: 'gpt-5:auto', messages: [sys, u1] })
   assert.equal(d1.effort, 'low')
 
   const errSame = { role: 'tool', toolCallId: 'tc_99', isError: true, content: 'SyntaxError' }
-  const d2 = r.route({ model: 'gpt-5', messages: [sys, u1, a1, errSame] })
+  const d2 = r.route({ model: 'gpt-5:auto', messages: [sys, u1, a1, errSame] })
   assert.equal(d2.effort, 'low')
   // Duplicate delivery of tc_99 must NOT escalate
-  const d3 = r.route({ model: 'gpt-5', messages: [sys, u1, a1, errSame] })
+  const d3 = r.route({ model: 'gpt-5:auto', messages: [sys, u1, a1, errSame] })
   assert.equal(d3.effort, 'low')
   // Second DISTINCT call_id DOES escalate to high
   const err2 = { role: 'tool', toolCallId: 'tc_100', isError: true, content: 'TypeError' }
-  const d4 = r.route({ model: 'gpt-5', messages: [sys, u1, a1, errSame, a1, err2] })
+  const d4 = r.route({ model: 'gpt-5:auto', messages: [sys, u1, a1, errSame, a1, err2] })
   assert.equal(d4.effort, 'high')
   assert.equal(d4.reason, 'tool_chain_error_escalate')
 })
@@ -379,7 +379,7 @@ test('[core] DSH tool call retry with same call_id does NOT escalate prematurely
 // ============================================================================
 // 4. PROTOCOL 1: OPENAI CHAT COMPLETIONS (GPT-5, o3, o4-mini, DeepSeek, Kimi, OpenRouter) >= 10 tests
 // ============================================================================
-test('[openai-chat] o3 simple question omits reasoning_effort instead of sending invalid "none"', () => {
+test('[openai-chat] o3 simple question maps logical none to legal "low" (never deletes field -> default medium)', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'openai-chat',
@@ -389,8 +389,7 @@ test('[openai-chat] o3 simple question omits reasoning_effort instead of sending
   })
   assert.equal(res.mutated, true)
   assert.equal(res.body.model, 'o3')
-  assert.equal('reasoning_effort' in res.body, false)
-  assert.equal('reasoning' in res.body, false)
+  assert.equal(res.body.reasoning_effort, 'low')
 })
 
 test('[openai-chat] o4-mini coding task sets reasoning_effort=low', () => {
@@ -443,21 +442,23 @@ test('[openai-chat] gpt-5 with allowXhigh=true maps #max to xhigh', () => {
   assert.equal(res.body.reasoning_effort, 'xhigh')
 })
 
-test('[openai-chat] DeepSeek V4.1 preserves explicit reasoning_effort=none on simple prompt', () => {
+test('[openai-chat] DeepSeek V4.1:auto preserves explicit reasoning_effort=none on simple prompt', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'openai-chat',
     reqUrl: '/v1/chat/completions',
-    body: { model: 'deepseek-v4.1-flash', reasoning_effort: 'max', messages: [{ role: 'user', content: '你好' }] },
+    body: { model: 'deepseek-v4.1-flash:auto', reasoning_effort: 'max', messages: [{ role: 'user', content: '你好' }] },
     router: r,
   })
+  assert.equal(res.body.model, 'deepseek-v4.1-flash')
   assert.equal(res.body.reasoning_effort, 'none')
 })
 
-test('[openai-chat] Kimi k3.1-pro routes coding to low and preserves extra fields untouched', () => {
+test('[openai-chat] Kimi k3.1-pro:auto routes coding to low and preserves extra fields untouched', () => {
   const r = createAdaptiveRouter(null)
-  const body = { model: 'k3.1-pro', stream: true, top_p: 0.9, messages: [{ role: 'user', content: '改一下这个函数的超时逻辑' }] }
+  const body = { model: 'k3.1-pro:auto', stream: true, top_p: 0.9, messages: [{ role: 'user', content: '改一下这个函数的超时逻辑' }] }
   const res = adaptHttpRequest({ protocol: 'openai-chat', reqUrl: '/v1/chat/completions', body, router: r })
+  assert.equal(res.body.model, 'k3.1-pro')
   assert.equal(res.body.reasoning_effort, 'low')
   assert.equal(res.body.stream, true)
   assert.equal(res.body.top_p, 0.9)
@@ -505,13 +506,13 @@ test('[openai-chat] x-kv-auto: 1 header activates routing even in strictAutoMode
     router: r,
   })
   assert.equal(res.mutated, true)
-  assert.equal('reasoning_effort' in res.body, false)
+  assert.equal(res.body.reasoning_effort, 'minimal')
 })
 
 // ============================================================================
 // 5. PROTOCOL 2: OPENAI RESPONSES API (/v1/responses) >= 8 tests
 // ============================================================================
-test('[openai-responses] simple string input omits reasoning completely (never { effort: "none" })', () => {
+test('[openai-responses] simple string input maps gpt-5 logical none to minimal (never deletes -> default medium)', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'openai-responses',
@@ -521,7 +522,7 @@ test('[openai-responses] simple string input omits reasoning completely (never {
   })
   assert.equal(res.mutated, true)
   assert.equal(res.body.model, 'gpt-5')
-  assert.equal('reasoning' in res.body, false)
+  assert.equal(res.body.reasoning?.effort, 'minimal')
 })
 
 test('[openai-responses] coding array input sets reasoning.effort=low and preserves existing reasoning fields', () => {
@@ -688,7 +689,7 @@ test('[anthropic] coding task sets thinking.budget_tokens=1024 and strips non-1 
   assert.equal('temperature' in res.body, false)
 })
 
-test('[anthropic] complex task clamps budget_tokens strictly < max_tokens (prevents 400)', () => {
+test('[anthropic] complex task clamps budget_tokens with >=1024 output headroom (prevents 400 & output starvation)', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'anthropic-messages',
@@ -702,8 +703,8 @@ test('[anthropic] complex task clamps budget_tokens strictly < max_tokens (preve
   })
   assert.equal(res.body.thinking.type, 'enabled')
   assert.ok(res.body.thinking.budget_tokens >= 1024)
-  assert.ok(res.body.thinking.budget_tokens < 4096)
-  assert.equal(res.body.thinking.budget_tokens, 4095)
+  assert.ok(res.body.thinking.budget_tokens <= 4096 - 1024)
+  assert.equal(res.body.thinking.budget_tokens, 3072)
 })
 
 test('[anthropic] max_tokens <= 1024 safely omits thinking instead of 400', () => {
@@ -771,11 +772,11 @@ test('[anthropic] NEVER mutates or reorders system blocks or cache_control break
   assert.deepEqual(res.body.messages, messages)
 })
 
-test('[anthropic] tool_result with is_error=true across 2 distinct tool_use_ids escalates thinking budget', () => {
+test('[anthropic] tool_result with is_error=true across 2 distinct tool_use_ids escalates thinking budget (when prior assistant has thinking block)', () => {
   const r = createAdaptiveRouter(null)
   const sys = [{ type: 'text', text: 'agent' }]
   const u1 = { role: 'user', content: '改一下这个配置文件' }
-  const a1 = { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_a', name: 'edit', input: {} }] }
+  const a1 = { role: 'assistant', content: [{ type: 'thinking', thinking: 'plan', signature: 'sig1' }, { type: 'tool_use', id: 'tu_a', name: 'edit', input: {} }] }
   adaptHttpRequest({
     protocol: 'anthropic-messages',
     reqUrl: '/v1/messages',
@@ -791,7 +792,7 @@ test('[anthropic] tool_result with is_error=true across 2 distinct tool_use_ids 
   })
   assert.equal(r1.body.thinking.budget_tokens, 1024)
 
-  const a2 = { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_b', name: 'edit', input: {} }] }
+  const a2 = { role: 'assistant', content: [{ type: 'thinking', thinking: 'retry', signature: 'sig2' }, { type: 'tool_use', id: 'tu_b', name: 'edit', input: {} }] }
   const t2 = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_b', is_error: true, content: 'failed again' }] }
   const r2 = adaptHttpRequest({
     protocol: 'anthropic-messages',
@@ -895,17 +896,26 @@ test('[gemini] 2.5-pro complex architecture sets thinkingBudget=16384', () => {
   assert.equal(res.body.generationConfig.thinkingConfig.thinkingBudget, 16384)
 })
 
-test('[gemini] 3.x uses thinkingLevel instead of thinkingBudget', () => {
+test('[gemini] 3.x uses thinkingLevel (gemini-3-pro clamps none->low; gemini-3-flash uses minimal)', () => {
   const r = createAdaptiveRouter(null)
-  const simple = adaptHttpRequest({
+  const simplePro = adaptHttpRequest({
     protocol: 'gemini',
     reqUrl: '/v1beta/models/gemini-3-pro:generateContent',
     headers: { 'x-kv-auto': '1' },
     body: { contents: [{ role: 'user', parts: [{ text: '你好' }] }] },
     router: r,
   })
-  assert.equal(simple.body.generationConfig.thinkingConfig.thinkingLevel, 'minimal')
-  assert.equal('thinkingBudget' in simple.body.generationConfig.thinkingConfig, false)
+  assert.equal(simplePro.body.generationConfig.thinkingConfig.thinkingLevel, 'low')
+  assert.equal('thinkingBudget' in simplePro.body.generationConfig.thinkingConfig, false)
+
+  const simpleFlash = adaptHttpRequest({
+    protocol: 'gemini',
+    reqUrl: '/v1beta/models/gemini-3-flash:generateContent',
+    headers: { 'x-kv-auto': '1' },
+    body: { contents: [{ role: 'user', parts: [{ text: '你好' }] }] },
+    router: r,
+  })
+  assert.equal(simpleFlash.body.generationConfig.thinkingConfig.thinkingLevel, 'minimal')
 
   const coding = adaptHttpRequest({
     protocol: 'gemini',
@@ -973,7 +983,7 @@ test('[enable-thinking] qwen3 coding sets enable_thinking=true with low thinking
   assert.equal(res.body.thinking_budget, 1024)
 })
 
-test('[enable-thinking] glm-5 complex architecture sets enable_thinking=true and high budget=12288', () => {
+test('[glm-thinking] glm-5 complex architecture sets thinking={type:enabled} (never invalid enable_thinking)', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'openai-chat',
@@ -984,12 +994,13 @@ test('[enable-thinking] glm-5 complex architecture sets enable_thinking=true and
     },
     router: r,
   })
-  assert.equal(res.body.enable_thinking, true)
-  assert.equal(res.body.thinking_budget, 12288)
+  assert.deepEqual(res.body.thinking, { type: 'enabled' })
+  assert.equal(res.body.enable_thinking, undefined)
 })
 
-test('[enable-thinking] deepseek-v3.2 auto-detected into enable-thinking dialect', () => {
-  assert.equal(detectOpenAIChatDialect('deepseek-v3.2', {}), 'enable-thinking')
+test('[glm-thinking] deepseek-v3.2 defaults to thinking:{type} dialect (or enable-thinking if body has boolean enable_thinking)', () => {
+  assert.equal(detectOpenAIChatDialect('deepseek-v3.2', {}), 'glm-thinking')
+  assert.equal(detectOpenAIChatDialect('deepseek-v3.2', { enable_thinking: true }), 'enable-thinking')
 })
 
 test('[enable-thinking] includeThinkingBudget=false emits boolean enable_thinking only', () => {
@@ -1266,10 +1277,10 @@ test('[dsh] native plugin auto-wraps OpenAI/GPT, Claude, DeepSeek, Kimi and skip
   assert.equal(ids.includes('modlens-openai-auto'), false) // anti-double-wrap!
   assert.equal(ids.includes('openai-auto-auto'), false)
 
-  // Verify non-enumerable Symbol marker & metadata on wrapper
+  // Verify non-enumerable Symbol marker & pure documented LlmProviderInfo { id, name } on wrapper
   const wrapperAdapter = llm.adapters.get('openai-auto').adapter
   assert.equal(wrapperAdapter[KV_WRAPPED_SYMBOL], 'openai')
-  assert.deepEqual(wrapperAdapter.providerInfo('openai-auto').__kv, { role: 'wrapper', target: 'openai' })
+  assert.deepEqual(wrapperAdapter.providerInfo('openai-auto'), { id: 'openai-auto', name: 'OpenAI (Auto Effort)' })
 
   // Verify hy4-preview (1 effort) is omitted from workbuddy-auto models
   const wbModels = await llm.listModels('workbuddy-auto')
@@ -1463,7 +1474,7 @@ test('[proxy-e2e] resolveUpstreamTarget handles multi-route prefixes and /v1 ded
 
 test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/Gemini + byte-identical bypass + kv-probe', async () => {
   const captured = []
-  let probeCallIdx = 0
+  const kvCache = new Set()
 
   const upstream = http.createServer((req, res) => {
     const chunks = []
@@ -1476,10 +1487,13 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
       } catch {}
       captured.push({ url: req.url, headers: req.headers, rawBuf, json })
 
-      // Simulate isolated KV cache for kv-probe requests
-      if (req.url === '/v1/chat/completions' && req.headers['x-adaptive-bypass'] === '1' && json?.messages?.[1]?.content?.includes('probe-')) {
-        probeCallIdx++
-        const cached = probeCallIdx === 2 ? 2200 : 0 // warmup=0, sameBucket=2200, crossBucket=0 -> isolated!
+      // Simulate real effort-isolated KV prefix cache for kv-probe requests (x-adaptive-bypass is stripped by proxy!)
+      if (req.url === '/v1/chat/completions' && json?.messages?.[0]?.content?.includes('Probe-Run-Nonce:')) {
+        assert.equal(req.headers['x-adaptive-bypass'], undefined)
+        const bucketKey = `${json.messages[0].content}::${json.reasoning_effort ?? 'none'}`
+        const hit = kvCache.has(bucketKey)
+        kvCache.add(bucketKey)
+        const cached = hit ? 2200 : 0
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ id: 'p', usage: { prompt_tokens: 2400, prompt_tokens_details: { cached_tokens: cached } } }))
         return
@@ -1514,7 +1528,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 1. /healthz
     const hz = await (await fetch(`${pBase}/healthz`)).json()
     assert.equal(hz.ok, true)
-    assert.equal(hz.version, 'v3')
+    assert.equal(hz.version, 'v3.0.1')
 
     // 2. Byte-identical passthrough in strictAutoMode (no :auto suffix)
     const rawExact = Buffer.from(
@@ -1529,14 +1543,14 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     assert.equal(Buffer.compare(captured[0].rawBuf, rawExact), 0)
     assert.equal(captured[0].headers.authorization, 'Bearer test-key')
 
-    // 3. OpenAI Responses with :auto strips :auto and omits reasoning on simple prompt
+    // 3. OpenAI Responses with :auto strips :auto and maps gpt-5 logical none -> minimal (never omits -> medium)
     await fetch(`${pBase}/openai/v1/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'gpt-5:auto', input: '你好', reasoning: { effort: 'high' } }),
     })
     assert.equal(captured[1].json.model, 'gpt-5')
-    assert.equal('reasoning' in captured[1].json, false)
+    assert.equal(captured[1].json.reasoning?.effort, 'minimal')
 
     // 4. Anthropic Messages with :auto strips :auto and sets clamped thinking budget
     await fetch(`${pBase}/anthropic/v1/messages`, {
@@ -1574,11 +1588,11 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     assert.equal(probeReport.kvBucketIsolated, true)
     assert.equal(probeReport.verdict, 'cache_isolated_by_effort')
 
-    // 7. Telemetry snapshot at /v1/adaptive
+    // 7. Telemetry snapshot at /v1/adaptive (exact count of 3 routed :auto requests; manual passthrough bypassed router)
     const snap = await (await fetch(`${pBase}/v1/adaptive`)).json()
     assert.equal(snap.ok, true)
-    assert.equal(snap.version, 'v3')
-    assert.ok(snap.stats.total >= 4)
+    assert.equal(snap.version, 'v3.0.1')
+    assert.equal(snap.stats.total, 3)
   } finally {
     proxy.close()
     upstream.close()
@@ -1614,7 +1628,7 @@ for (const entry of REAL_MODEL_EFFORT_CATALOG) {
 test('[adv] short coding edits (<=18 chars) never misroute to ultra-short chitchat none', () => {
   const r = createAdaptiveRouter(null)
   for (const prompt of ['改一下这个函数的超时逻辑', '给这个方法补个重试', '加一个参数校验', '修一下空指针报错']) {
-    const d = r.route({ model: 'gpt-5', messages: [{ role: 'user', content: prompt }] })
+    const d = r.route({ model: 'gpt-5:auto', messages: [{ role: 'user', content: prompt }] })
     assert.equal(d.effort, 'low', `prompt="${prompt}" got ${d.effort} (${d.reason})`)
   }
 })
@@ -1626,14 +1640,14 @@ test('[adv] harness <system-reminder> & <available_skills> injection cannot trig
   assert.equal(d.effort, 'none')
 })
 
-test('[adv] Anthropic max_tokens=1025 clamps budget_tokens to exact 1024 (< max_tokens) and preserves temperature=1', () => {
+test('[adv] Anthropic max_tokens=2048 clamps budget_tokens to 1024 (reserves 1024 output) and preserves temperature=1', () => {
   const r = createAdaptiveRouter(null)
   const res = adaptHttpRequest({
     protocol: 'anthropic-messages',
     reqUrl: '/v1/messages',
     body: {
       model: 'claude-sonnet-4-6:auto',
-      max_tokens: 1025,
+      max_tokens: 2048,
       temperature: 1,
       messages: [{ role: 'user', content: '设计分布式限流熔断架构，支持高可用幂等与压测' }],
     },
@@ -1711,7 +1725,7 @@ test('[adv] inline per-turn override tags (#fast/#low/#deep/#max) work across al
     body: { model: 'o3:auto', messages: [{ role: 'user', content: '#fast 设计分布式架构' }] },
     router: r,
   })
-  assert.equal('reasoning_effort' in oaiFast.body, false)
+  assert.equal(oaiFast.body.reasoning_effort, 'low')
 
   const antDeep = adaptHttpRequest({
     protocol: 'anthropic-messages',
@@ -1747,9 +1761,9 @@ test('[adv] router snapshot tracks escalations, downshifts, cacheProtected, and 
   const u1 = { role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用并输出完整方案' }
   const a1 = { role: 'assistant', content: 'plan ready' }
   const t1 = { role: 'tool', toolCallId: 'ok1', isError: false, content: '{"ok": true}' }
-  const d1 = r.route({ model: 'gpt-5', messages: [bigSys, u1] })
+  const d1 = r.route({ model: 'gpt-5:auto', messages: [bigSys, u1] })
   assert.equal(d1.effort, 'high')
-  const d2 = r.route({ model: 'gpt-5', messages: [bigSys, u1, a1, t1] })
+  const d2 = r.route({ model: 'gpt-5:auto', messages: [bigSys, u1, a1, t1] })
   assert.equal(d2.effort, 'medium')
   assert.equal(d2.reason, 'phase_conservative_downshift')
   assert.equal(d2.phaseDecision.from, 'high')
@@ -1772,28 +1786,28 @@ test('[gating-1] interleaved concurrent sessions isolate escalation & downshift 
   const uB = { role: 'user', content: '帮我写个脚本解析日志' }
   const aMsg = { role: 'assistant', content: 'working' }
 
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysA, uA] }).effort, 'high')
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysB, uB] }).effort, 'low')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysA, uA] }).effort, 'high')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysB, uB] }).effort, 'low')
 
   // Session A uses its 1 downshift quota -> medium
   const tA1 = { role: 'tool', toolCallId: 'a1', isError: false, content: '{"ok":true}' }
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysA, uA, aMsg, tA1] }).effort, 'medium')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysA, uA, aMsg, tA1] }).effort, 'medium')
 
   // Session B hits 2 distinct errors -> escalates to high (independent of Session A!)
   const tB1 = { role: 'tool', toolCallId: 'b1', isError: true, content: 'SyntaxError' }
   const tB2 = { role: 'tool', toolCallId: 'b2', isError: true, content: 'TypeError' }
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysB, uB, aMsg, tB1] }).effort, 'low')
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysB, uB, aMsg, tB1, aMsg, tB2] }).effort, 'high')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysB, uB, aMsg, tB1] }).effort, 'low')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysB, uB, aMsg, tB1, aMsg, tB2] }).effort, 'high')
 
   // Session A second tool turn stays locked at medium (never polluted by Session B's escalation)
   const tA2 = { role: 'tool', toolCallId: 'a2', isError: false, content: '{"ok":true}' }
-  assert.equal(r.route({ model: 'gpt-5', messages: [sysA, uA, aMsg, tA1, aMsg, tA2] }).effort, 'medium')
+  assert.equal(r.route({ model: 'gpt-5:auto', messages: [sysA, uA, aMsg, tA1, aMsg, tA2] }).effort, 'medium')
 })
 
 test('[gating-1] bounded LRU session store caps activeSessions <= maxSessions (no memory leak)', () => {
   const r = createAdaptiveRouter(null, { maxSessions: 5 })
   for (let i = 0; i < 12; i++) {
-    r.route({ model: 'gpt-5', messages: [{ role: 'user', content: `帮我写一个第 ${i} 号脚本` }] })
+    r.route({ model: 'gpt-5:auto', messages: [{ role: 'user', content: `帮我写一个第 ${i} 号脚本` }] })
   }
   assert.equal(r.snapshot().activeSessions, 5)
 })
@@ -1829,7 +1843,7 @@ test('[gating-2] HTTP loopback STRICT_AUTO_MODE=1: gpt-5:auto -> 200 upstream "g
   const pBase = `http://127.0.0.1:${proxy.address().port}`
 
   try {
-    // Case A: gpt-5:auto + STRICT_AUTO_MODE=1 -> MUST return 200 & upstream receives "gpt-5" with reasoning_effort stripped
+    // Case A: gpt-5:auto + STRICT_AUTO_MODE=1 -> MUST return 200 & upstream receives "gpt-5" with reasoning_effort='minimal'
     const rAuto = await fetch(`${pBase}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -1837,7 +1851,7 @@ test('[gating-2] HTTP loopback STRICT_AUTO_MODE=1: gpt-5:auto -> 200 upstream "g
     })
     assert.equal(rAuto.status, 200)
     assert.equal(seen[0].json.model, 'gpt-5')
-    assert.equal('reasoning_effort' in seen[0].json, false)
+    assert.equal(seen[0].json.reasoning_effort, 'minimal')
 
     // Case B: gpt-5 (plain) + STRICT_AUTO_MODE=1 -> MUST return 200 & exact byte-identical payload
     const exactRaw = Buffer.from(
@@ -1896,7 +1910,7 @@ test('[gating-3] cordis.patch.yml is portable (zero absolute paths) & package.js
   assert.ok(cordisYml.includes('kv-aware-effort-router'))
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '3.0.0')
+  assert.equal(pkg.version, '3.0.1')
   assert.deepEqual(pkg.dependencies, {})
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
 })

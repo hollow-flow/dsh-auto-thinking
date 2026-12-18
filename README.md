@@ -1,49 +1,52 @@
-# kv-aware-effort-router (v3.0)
+# kv-aware-effort-router (v3.0.1)
 
-> **Universal KV-cache-aware adaptive reasoning-effort router, 4-protocol proxy, and native DeepSeek Harness (DSH) Cordis plugin — works with GPT-5/o3, Claude, Gemini, DeepSeek, Kimi, Qwen, GLM, OpenRouter & any custom API with zero manual/auto conflict.**
+> **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native DeepSeek Harness (DSH) Cordis plugin — designed for GPT-5/o3, Claude, Gemini, DeepSeek, Kimi, Qwen, GLM, OpenRouter & custom APIs with strict opt-in manual preservation.**
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-3.0.1-blue" alt="v3.0.1" />
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=node.js&logoColor=white" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/Dependencies-0-brightgreen" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Tests-165%2F165%20%2B%20635%20Fuzz-blue" alt="165/165 Tests + 635 Fuzz" />
-  <img src="https://img.shields.io/badge/KV%20Cache%20Hit-89%25--99%25-orange" alt="KV Cache Hit 89%-99%" />
-  <img src="https://img.shields.io/badge/DSH%20Plugin-Native%20Cordis-purple" alt="Native DSH Plugin" />
+  <img src="https://img.shields.io/badge/Tests-207%2F207%20%2B%20635%20Fuzz-blue" alt="207/207 Tests + 635 Fuzz" />
+  <img src="https://img.shields.io/badge/DSH%20Plugin-Live%20Verified-purple" alt="DSH Live Verified" />
   <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" />
 </p>
 
 <p align="center">
-  <b>English</b> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./docs/BENCHMARKS.md">Benchmarks</a> | <a href="./docs/FOR_AGENT_INSTALL.md">Auto-Install via Your Agent</a> | <a href="./skills/kv-aware-effort-router/SKILL.md">Agent Skill</a>
+  <b>English</b> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./CHANGELOG.md">Changelog</a> | <a href="./docs/BENCHMARKS.md">Benchmarks</a> | <a href="./docs/FOR_AGENT_INSTALL.md">Auto-Install via Your Agent</a> | <a href="./skills/kv-aware-effort-router/SKILL.md">Agent Skill</a>
 </p>
 
 ---
 
 ## Why This Exists
 
-Modern reasoning models (**OpenAI GPT-5 / o3 / o4-mini**, **Anthropic Claude 4.5 / 4.6**, **Google Gemini 2.5 / 3**, **DeepSeek V4.1**, **Kimi K3.1**, **Qwen3 / GLM-5**) expose thinking-effort controls. In coding agents like **DSH (DeepSeek Harness)**, Claude Code, or Codex:
+Modern reasoning models expose thinking-effort controls. In coding agents like **DSH (DeepSeek Harness)**, Claude Code, or Codex:
 
-1. **Simple questions overthink for 14–50s**: Sending a static `high`/`max` effort burns **2,000–10,900 hidden thinking tokens** on *"What is Redis's default port?"*.
-2. **Naive per-turn effort switching destroys KV Prefix Cache**: Empirical probing (`bin/kv-probe.mjs`) proves upstream engines like DeepSeek V4.1 partition **KV Prefix Cache strictly by reasoning-effort bucket** (`91.5%` same-bucket hit → **`0%`** cross-bucket hit!). Switching effort mid-session on a 300k-token coding context triggers a full re-prefill — slower and 10× pricier than not switching!
-3. **Manual UI vs Auto-Router Conflict**: When a client UI only offers static `low / high / max`, blindly overriding requests conflicts with manual selection, while honoring static UI settings disables adaptive routing.
+1. **Simple questions overthink for 14–50s**: Sending a static `high`/`max` effort burns thousands of hidden thinking tokens on *"What is Redis's default port?"*.
+2. **Naive mid-session effort switching destroys KV Prefix Cache**: Empirical multi-trial probing (`bin/kv-probe.mjs --repeats 3`, alternating `A→A→B` / `B→B→A`) proves upstreams like **DeepSeek V4.1 Flash** (`same=91.5%/92.4%` → **`cross=0%`**) and **Step-5 Preview** (`same=98.4%` → **`cross=0%`**) strictly partition KV Prefix Cache by reasoning effort across **both** `low↔high` and `off↔on` transitions.
+3. **Manual UI vs Auto-Router Conflict**: Without explicit opt-in, an effort router overwrites manual user selections or injects unsupported parameters into non-reasoning models (such as `gpt-4o`).
 
-**`kv-aware-effort-router v3`** solves all three with **zero runtime dependencies**:
-* 🔌 **Native DSH Cordis Plugin (`dsh/index.js`)**: Automatically wraps **every provider configured in DSH** (OpenAI/GPT, Claude, Gemini, DeepSeek, Kimi, WorkBuddy, custom relays) into a sibling **`<Provider> (Auto Effort)`** group with **`Auto (KV-Aware)`** prepended alongside all original manual levels — **100% zero conflict**!
-* 🌐 **Universal 4-Protocol Transparent Proxy (`src/standalone-proxy.mjs`)**: Supports **OpenAI Chat (`/v1/chat/completions`)**, **OpenAI Responses (`/v1/responses`)**, **Anthropic Messages (`/v1/messages`)**, and **Google Gemini (`:generateContent` / `:streamGenerateContent`)**, plus Chinese `enable_thinking` & opt-in cold-start `model-pair` switching.
-* 🧪 **2.2-Second Live KV-Cache Bucket Probe (`bin/kv-probe.mjs`)**: Empirically measures real `cached_tokens` hit rates (with per-run cold-prefix nonce isolation) to verify whether any upstream shares or isolates KV cache across effort levels.
-* 🛡️ **Strict Parameter Legality (Zero HTTP 400s)**: Automatically omits `reasoning`/`reasoning_effort` for OpenAI `o3`/`gpt-5` on `none`, deletes Anthropic `thinking` on `none` & clamps `1024 <= budget_tokens < max_tokens`, clamps Gemini 2.5 Pro `thinkingBudget >= 128`, switches Gemini 3.x to `thinkingLevel`, and maps logical efforts onto any upstream's exact declared `reasoning.efforts` set (verified across all $2^7 - 1 = 127$ subsets × 5 tiers = **635 fuzz invariants**).
+**`kv-aware-effort-router v3.0.1`** solves these with **zero runtime dependencies**:
+* 🔌 **Native DSH Cordis Plugin (`dsh/index.js`)**: Automatically discovers reasoning-capable DSH providers and mounts a sibling **`<Provider> (Auto Effort)`** group with **`Auto (KV-Aware)`** prepended at the top alongside all original manual levels.
+  * Selecting **`Auto (KV-Aware)`** runs **lock-after-first-turn** adaptive routing (observing `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`).
+  * Selecting any concrete manual level (`Off` / `Low` / `Medium` / `High` / `Max`) bypasses the router and forwards verbatim.
+  * Auxiliary DSH requests (`options.purpose` set, e.g., `session-title`, `compaction`) bypass routing cleanly without forwarding literal `'auto'`.
+* 🌐 **Opt-In 4-Protocol Proxy (`src/standalone-proxy.mjs`)**: Defaults to **`strictAutoMode = true`** — only requests explicitly opting in via `:auto` suffix, `x-kv-auto: 1`, `?kvAuto=1`, or `effort: 'auto'` are routed. Plain model requests, explicit manual effort/thinking payloads, unknown/non-reasoning models (`gpt-4o`, `gpt-4.1`, etc.), and invalid JSON bodies pass through untouched (`Buffer.compare === 0`).
+* 🔒 **True `lock-after-first-turn` Primary Strategy**: Turn 1 picks the effort bucket; subsequent turns in the same session stay locked regardless of token count (preventing mid-session `high → none → high` cache thrash), unless overridden by an explicit `#tag`, a bounded 2-error tool escalation, or opt-in conservative downshift on a confirmed `cache_shared` upstream.
+* 🧪 **Multi-Trial Alternating KV Probe (`bin/kv-probe.mjs`)**: Tests **both** `low↔high` and `off↔on` transitions over `≥3` alternating trials with fresh cold nonces, places Anthropic `cache_control` on `messages`, uses `max_completion_tokens` for OpenAI Chat reasoning models, and optionally writes the safe config via `--write-config`.
 
 ---
 
-## Supported Providers & Protocols
+## Supported Providers, Parameter Rules & Verification Status
 
-| Ecosystem / Model Family | Native DSH Plugin | Standalone Proxy Protocol | Parameter Mapping & Legality Guard |
-| :--- | :---: | :--- | :--- |
-| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ Auto-wrapped | `/v1/chat/completions` & `/v1/responses` | Omits `reasoning` on `none` (zero 400), preserves `reasoning.encrypted_content` when `store: false`, clamps `max` → `high` |
-| **Anthropic Claude 3.7 / 4 / 4.5 / 4.6** | ✅ Auto-wrapped | `/v1/messages` | Deletes `thinking` on `none`, clamps `1024 <= budget_tokens < max_tokens`, strips non-1 `temperature`, allowlisted `output_config.effort`, preserves `cache_control` untouched |
-| **Google Gemini 2.5 Flash / 2.5 Pro / 3.x** | ✅ Auto-wrapped | `:generateContent` & `:streamGenerateContent` | Disambiguates `:auto` / `?kvAuto=1` / `x-kv-auto: 1` from `:generateContent`; 2.5 Flash `0`, 2.5 Pro `>= 128`, 3.x `thinkingLevel` |
-| **DeepSeek V4.1 Flash / Pro / WorkBuddy** | ✅ Auto-wrapped | `/v1/chat/completions` | Native `none` / `low` / `high` / `max`, 0.4s TTFT simple path, 89%–99% KV cache hit |
-| **Kimi K3.1 / MiniMax M3.1 / Step-5 / OpenRouter** | ✅ Auto-wrapped | `/v1/chat/completions` | Automatic `effort-map.mjs` clamp onto exact model effort set + OpenRouter `reasoning.effort` object |
-| **Qwen3 / GLM-4.5 / GLM-5 / DeepSeek-V3.2** | ✅ Auto-wrapped | `/v1/chat/completions` | `enable_thinking: true/false` + `thinking_budget` |
-| **DeepSeek Official (`chat` ↔ `reasoner`)** | ✅ Auto-wrapped | `/v1/chat/completions` | Opt-in (`KV_ALLOW_MODEL_PAIR=1`), cold-start Turn 1 ONLY (strictly locked mid-session) |
+| Ecosystem / Model Family | Native DSH Plugin | Standalone Proxy Protocol | Parameter Mapping & Guards | Verification Status |
+| :--- | :---: | :--- | :--- | :--- |
+| **DeepSeek V4.1 Flash / Pro / WorkBuddy** | ✅ Auto-wrapped | `/v1/chat/completions` | Native `none` / `low` / `high` / `max`; `effort-map` clamps to declared DSH IDs | ✅ **Live verified** (DSH UI + Auto/Manual tool loops + `repeats=3` `kv-probe`: `91.5%→0%`) |
+| **Step-5 / MiniMax M3.1 / Kimi K3.1** | ✅ Auto-wrapped | `/v1/chat/completions` | Clamps to model's declared effort set; unknown models (`gpt-4o`, `kimi-k2`) never get injected params | ✅ Step-5 (`98.4%→0%`) & MiniMax (`6.1%`, inconclusive) live-probed; Kimi live probe returned HTTP 403 (subscription) |
+| **OpenAI GPT-5 / o3 / o4-mini / Codex** | ✅ Auto-wrapped | `/v1/chat/completions` & `/v1/responses` | `none` → `'none'` (GPT-5.1+), `'minimal'` (base GPT-5), `'low'` (o1/o3/o4-mini/codex) — never omits field; `store:false` preserves `reasoning.encrypted_content`; tracks `previous_response_id` | ⚠️ Spec-verified + unit & loopback tests (not live-billed against OpenAI API key) |
+| **Anthropic Claude 3.7 / 4 / 4.5 / 4.6** | ✅ Auto-wrapped | `/v1/messages` | `none` deletes `thinking`; reserves ≥1024 output tokens (`max_tokens - 1024`, omits if `<2048`); never enables thinking mid-tool-loop without prior assistant `thinking` block (defers to next user turn); skips thinking on forced `tool_choice` (`any`/`tool`); strips `top_k`/`top_p`/non-1 `temperature`; never mutates `cache_control` | ⚠️ Spec-verified + unit & loopback tests (not live-billed against Anthropic API key) |
+| **Google Gemini 2.5 / 3.x** | ✅ Auto-wrapped | `:generateContent` & `:streamGenerateContent` | Disambiguates `:auto` / `?kvAuto=1` / `x-kv-auto: 1` from `:generateContent`; 2.5 Pro `>=128`; 3 Pro clamps `none→low` (never `minimal`); 3 Flash uses `minimal`; skips non-thinking models (`1.5`/`2.0-flash`) | ⚠️ Spec-verified + unit & loopback tests (not live-billed against Gemini API key) |
+| **GLM-4.5+ / GLM-5 / DeepSeek-V3.2 / Qwen3** | ✅ Auto-wrapped | `/v1/chat/completions` | GLM & DeepSeek-V3.2 use `thinking: { type: 'enabled' \| 'disabled' }`; Qwen3/QwQ use `enable_thinking` + `thinking_budget` | ⚠️ Spec-verified + unit tests |
+| **DeepSeek Official (`chat` ↔ `reasoner`)** | ✅ Auto-wrapped | `/v1/chat/completions` | Opt-in (`KV_ALLOW_MODEL_PAIR=1`), cold-start Turn 1 ONLY | ⚠️ Unit tests |
 
 ---
 
@@ -51,114 +54,97 @@ Modern reasoning models (**OpenAI GPT-5 / o3 / o4-mini**, **Anthropic Claude 4.5
 
 ### Option 1: Native DSH Cordis Plugin (Recommended for DeepSeek Harness Desktop & `dsh web`)
 
-Works automatically for **GPT, Claude, Gemini, DeepSeek, Kimi, and every custom API** configured in DSH — no external proxy needed!
-
-* **DSH Desktop**: Open **Plugins → Add Plugin**, install from `github:hollow-flow/kv-aware-effort-router` (or local cloned folder), and enable.
 * **`dsh web`**:
   ```bash
   dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router
   ```
+* **DSH Desktop**: Install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) and reload.
 
-After reload, every reasoning-capable provider gets a sibling **`<Provider> (Auto Effort)`** group:
-* **`Auto (KV-Aware)`** (default): adaptive routing + KV-cache protection + 2-error `call_id`-deduped tool-chain escalation.
-* **Any manual level (`off` / `low` / `medium` / `high` / `max`)**: **100% strict passthrough** (zero conflict).
-* Original upstream providers stay completely untouched; skips `modlens` and own wrappers automatically (no double-wrapping).
+After reload, reasoning-capable providers appear as `<Provider> (Auto Effort)` with **`Auto (KV-Aware)`** at the top of the effort menu alongside all original manual levels (`Off` / `Low` / `High` / `Max`). Non-sensitive routing audit logs are written to `~/.dsh/kv-router-dsh.log`.
 
-### Option 2: Universal 4-Protocol Transparent Proxy (Any Agent / SDK / Custom `baseURL`)
+### Option 2: Opt-In 4-Protocol Transparent Proxy (Default `STRICT_AUTO_MODE=1`)
 
-Requires **Node.js ≥ 18**. Zero `npm install` needed!
+Requires **Node.js ≥ 18**, zero `npm install`:
 
 ```bash
 git clone https://github.com/hollow-flow/kv-aware-effort-router.git
 cd kv-aware-effort-router
 
-# Run full offline test suite (165 tests + 635 effort-map fuzz invariants, 0 API cost)
+# Run full offline suite (207 tests + 635 effort-map fuzz invariants, 0 API cost)
 npm test
 
-# Single upstream with zero-conflict `:auto` suffix mode (STRICT_AUTO_MODE=1)
-STRICT_AUTO_MODE=1 UPSTREAM_BASE_URL=https://api.openai.com/v1 PORT=18778 node src/standalone-proxy.mjs
+# Single upstream (STRICT_AUTO_MODE=1 is ON by default!)
+UPSTREAM_BASE_URL=https://api.openai.com/v1 PORT=18778 node src/standalone-proxy.mjs
 
-# Or multi-upstream unified gateway (OpenAI + Anthropic + Gemini in one process)
-STRICT_AUTO_MODE=1 UPSTREAMS_JSON='{"/openai":"https://api.openai.com/v1","/anthropic":"https://api.anthropic.com","/gemini":"https://generativelanguage.googleapis.com"}' PORT=18778 node src/standalone-proxy.mjs
+# Or multi-upstream unified gateway
+UPSTREAMS_JSON='{"/openai":"https://api.openai.com/v1","/anthropic":"https://api.anthropic.com","/gemini":"https://generativelanguage.googleapis.com"}' PORT=18778 node src/standalone-proxy.mjs
 ```
 
-* **Zero-conflict `:auto` routing**: send `gpt-5:auto` or `claude-sonnet-4-6:auto` in JSON body (or `x-kv-auto: 1` / `?kvAuto=1` for Gemini). Plain model names pass through **byte-for-byte untouched** under `STRICT_AUTO_MODE=1`.
+* **Safe opt-in routing**: append `:auto` to model IDs (`gpt-5:auto`, `claude-sonnet-4-6:auto`) or pass `x-kv-auto: 1` / `?kvAuto=1`. Plain requests, explicit manual effort/thinking payloads, and non-reasoning models (`gpt-4o`) pass through byte-identically.
+* **Session isolation in proxy mode**: pass `x-session-id` (or `prompt_cache_key` / `previous_response_id`) for exact session keys; otherwise falls back to content hash with a message-length collision guard.
 * **Live telemetry**: `GET http://127.0.0.1:18778/v1/adaptive`
 
-### Option 3: Probe Any Upstream's KV-Cache Isolation in 2 Seconds (Auto-Lands Config)
+### Option 3: Empirical Multi-Trial KV-Cache Bucket Probe
 
 ```bash
 node bin/kv-probe.mjs \
   --base-url https://your-provider.com/v1 \
   --model your-model-id \
   --api-key "$API_KEY" \
+  --repeats 3 \
   --write-config src/adaptive-effort.json
 ```
 
-Live output on DeepSeek V4.1 Flash (`2.2s` total, cold-prefix nonce per run):
-```json
-{
-  "verdict": "cache_isolated_by_effort",
-  "cacheSafe": false,
-  "kvBucketIsolated": true,
-  "sameBucketHitRate": 0.9152,
-  "crossBucketHitRate": 0
-}
-```
-* `cacheSafe: false` → automatically writes `kvBucketIsolated: true, plannerExecutorMode: "off"` (hot-reloaded by router).
-* `cacheSafe: true` → automatically writes `kvBucketIsolated: false, plannerExecutorMode: "conservative"` for gated one-way planner→executor downshift.
-* **Key takeaway**: On `cache_isolated_by_effort` upstreams, the win of `Auto` mode is **accurate first-turn bucket selection + zero cache thrash + 2-error escalation** — NOT mid-session effort downshifting (which would wipe prefix cache).
+Live results (`repeats=3` alternating order, testing both `low↔high` and `off↔on`):
+* **DeepSeek V4.1 Flash**: `low↔high` median `same=91.48%` → `cross=0%`; `off↔on` median `same=92.42%` → `cross=0%` → **`cache_isolated_by_effort`** (`cacheSafe=false`).
+* **Step-5 Preview**: `low↔high` median `same=98.41%` → `cross=0%`; `off↔on` median `same=98.36%` → `cross=0%` → **`cache_isolated_by_effort`** (`cacheSafe=false`).
+* **MiniMax M3.1 Flash**: `same=6.14%` → `cross=6.14%` → **`inconclusive_no_cache_observed`** (`cacheSafe=false`, safely defaults to locked mode).
 
-### Option 4: Let Your Coding Agent Auto-Install It
-
-Point DSH / Claude Code / Codex to [`skills/kv-aware-effort-router/SKILL.md`](./skills/kv-aware-effort-router/SKILL.md) or [`docs/FOR_AGENT_INSTALL.md`](./docs/FOR_AGENT_INSTALL.md).
+> On `cache_isolated_by_effort` upstreams, the win of `Auto` mode is **accurate first-turn bucket selection + lock-after-first-turn zero cache thrash + 2-error tool escalation**, NOT mid-session effort downshifting.
 
 ---
 
-## Measured Benchmarks (DeepSeek V4.1 Flash)
+## Known Limitations & Coexistence
 
-> Full methodology and benchmark tables in [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md).
-
-| Scenario | Before (Static `max`/`high`) | After (`kv-aware-effort-router` + `AGENTS.md`) | Result |
-| :--- | :--- | :--- | :--- |
-| **"Explain deadlock in 1 sentence"** | `high` · 1.16s | `none` · **0.73s** (`421ms` TTFT · `0` think) | Zero false positive |
-| **"Windows slow-boot troubleshooting"** | 14.33s (`11.35s` TTFT · 2,075 think) | `none` · **1.77s** (`0.38s` TTFT · `0` think) | **8.1× faster · 30× TTFT** |
-| **"USB-C→DP vs HDMI 2.1"** | 17.59s (`14.28s` TTFT · 2,843 think) | `none` · **2.42s** (`0.60s` TTFT · `0` think) | **7.3× faster · 24× TTFT** |
-| **37k-token long coding session** | Cross-bucket switch → **0%** cache | `low` (sticky) · **99%** cache (`37,248/37,698`) | ~1.5s latency, zero rebuild |
-| **6-turn incremental coding (`R2–R4`)** | 0% cache (prefix drift) | `low` (sticky) · **89%–90%** cache | `R3` rewrite in **952ms** |
-| **Live `kv-probe` (`low` → `high`)** | Unverified assumptions | `same=91.5%` → `cross=0%` in **2.2s** | Empirically verified isolation |
+1. **Coexistence with `@liustack/modlens` in DSH**: Our plugin skips `modlens-*` wrappers and preserves outer `options.via`, so we never wrap `modlens`. However, `@liustack/modlens` itself only skips IDs starting with `modlens-` and wraps any text-only DeepSeek/GLM/MiMo provider. On providers with text-only models (e.g., `DeepSeek Account` → `DeepSeek-V4-Pro`), installing both plugins will cause `modlens` to also create a `DeepSeek Account (Auto Effort) (modlens vision)` group (providers declaring `input: [text, image]` like `WorkBuddy` or `Kimi` are unaffected). To avoid that extra group, either configure `modlens` with `discover: ['deepseek-account']` or configure `kv-aware-effort-router` with `excludeProviders: ['deepseek-account']`.
+2. **Proxy mode without explicit session headers**: Without `x-session-id`, `prompt_cache_key`, or `previous_response_id`, session keys fall back to hashing `(provider, model, system, firstUser)` plus a message-length collision guard. Use the native DSH plugin (which reads `options.sessionId`) or send `x-session-id` for strict isolation.
+3. **Vendor API verification scope**: Official OpenAI, Anthropic, Google Gemini, GLM, and Qwen rules are implemented against published API documentation and covered by offline unit/loopback tests, not live-billed API calls from this repo's CI. Run `kv-probe` and test on a non-production prompt before deploying on a new vendor endpoint.
+4. **Anthropic adaptive thinking (`claude-4.7+`)**: `output_config.effort` + `thinking: { type: 'adaptive' }` is emitted only when `preferAnthropicOutputConfig` is enabled or the request already carries `output_config.effort`.
 
 ---
 
 ## Inline Per-Turn Overrides (Priority #1)
 
-| Tag in Message | Forced Effort | Behavior |
+| Tag in Message | Forced Effort | Notes |
 | :--- | :---: | :--- |
-| `#fast`, `#none`, `#极速` | `none` | Instant 0-think response for this turn |
-| `#low` | `low` | Light reasoning for routine edits |
-| `#deep`, `#high`, `深度思考` | `high` | Deep architecture / debugging |
-| `#max`, `极限推理` | `max` | Maximum reasoning budget (clamped legally per provider) |
+| `#fast`, `#none`, `#极速` | `none` | Per-turn override (mapped legally per provider, e.g., `minimal`/`low` on OpenAI) |
+| `#low` | `low` | Light reasoning |
+| `#deep`, `#high` | `high` | Deep architecture / debugging |
+| `#max` | `max` | Maximum legal reasoning budget for the target model |
 
-> Set HTTP header `x-adaptive-bypass: 1` to bypass routing completely with byte-for-byte passthrough.
+Natural-language triggers (`深度思考`, `认真分析`, `关闭思考`, etc.) are only matched on short (`≤120` char), unquoted, non-log first/last lines and ignore fenced code blocks and blockquotes.
+
+*(HTTP header `x-adaptive-bypass: 1` bypasses the proxy byte-for-byte and is stripped before forwarding upstream.)*
 
 ---
 
-## Architecture & Module Map
+## Architecture & Test Suite
 
 ```text
-dsh/index.js                       Native zero-dep DSH Cordis plugin (all providers -> Auto (KV-Aware))
-cordis.patch.yml                   DSH bundle manifest
-src/adaptive-effort.mjs            Core v3 KV-aware router (guarded fast-path + weak scoring + hysteresis)
+dsh/index.js                       Native zero-dep DSH Cordis plugin (live verified in DSH)
+cordis.patch.yml                   DSH bundle manifest (portable, zero absolute paths)
+src/adaptive-effort.mjs            Core v3.0.1 router (strictAutoMode=true, lock-after-first-turn, explicit sessionId)
 src/effort-map.mjs                 Logical tier -> upstream-declared legal effort clamp (635 fuzz invariants)
 src/phase-router.mjs               Unified tool-error normalizer + call_id dedup + gated phase state machine
-src/provider-adapters.mjs          4-protocol adapter (OpenAI Chat / Responses / Anthropic / Gemini / Qwen / Model-Pair)
-src/standalone-proxy.mjs           Multi-protocol, multi-upstream transparent HTTP proxy
-src/kv-probe-core.mjs              Normalized usage parser + cold-nonce KV-bucket isolation analyzer
-bin/kv-probe.mjs                   2-second empirical KV-cache probe CLI
+src/provider-adapters.mjs          4-protocol adapter (OpenAI Chat/Responses, Anthropic, Gemini, GLM/Qwen/Model-Pair)
+src/standalone-proxy.mjs           Opt-in multi-protocol HTTP proxy (abort on disconnect, invalid-JSON passthrough)
+src/kv-probe-core.mjs              Multi-trial alternating KV probe (low<->high + off<->on, messages cache_control)
+bin/kv-probe.mjs                   CLI wrapper with --repeats and --write-config
 skills/kv-aware-effort-router/     Standard Agent Skill (SKILL.md)
 rules/AGENTS.md                    Companion prompt-layer anti-overthinking guidelines
-tests/v3-suite.test.mjs            137 v3 unit, adversarial, plugin & HTTP loopback E2E tests (+ 635 fuzz)
-tests/router.test.mjs              28 v2.1 adversarial regression tests
+tests/v3-suite.test.mjs            143 unit, adversarial, plugin & HTTP loopback tests (+ 635 fuzz)
+tests/router.test.mjs              28 classifier & lock-after-first-turn regression tests
+tests/repro-v301.test.mjs          36 regression tests covering R1–R7, Y1–Y11, and DSH late-mount discovery
 ```
 
 ---

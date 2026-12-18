@@ -1,11 +1,6 @@
 #!/usr/bin/env node
-// bin/kv-probe.mjs — CLI for empirically testing whether an LLM endpoint isolates
-// KV Prefix Cache by reasoning_effort bucket.
-//
-// Usage:
-//   node bin/kv-probe.mjs --base-url http://127.0.0.1:18777/v1 --model deepseek-v4.1-flash --api-key "$KEY"
-//   node bin/kv-probe.mjs --protocol openai-responses --base-url https://api.openai.com/v1 --model gpt-5 --api-key "$OPENAI_API_KEY"
-//   node bin/kv-probe.mjs --protocol anthropic-messages --base-url https://api.anthropic.com/v1 --model claude-sonnet-4-6 --api-key "$ANTHROPIC_API_KEY"
+// bin/kv-probe.mjs v3.0.1 — CLI for empirically testing whether an LLM endpoint isolates
+// KV Prefix Cache by reasoning_effort bucket (tests BOTH low<->high and off<->on across >=3 alternating repeats).
 
 import { runLiveKvProbe, applyProbeToConfigFile } from '../src/kv-probe-core.mjs'
 
@@ -17,6 +12,9 @@ function parseArgs(argv) {
     model: process.env.MODEL || '',
     effortA: 'low',
     effortB: 'high',
+    offEffort: '',
+    repeats: 3,
+    includeOffToggle: true,
     timeoutMs: 30000,
     writeConfig: '',
     providerKey: '',
@@ -32,6 +30,9 @@ function parseArgs(argv) {
     else if (a === '--model' || a === '-m') out.model = next()
     else if (a === '--effort-a') out.effortA = next()
     else if (a === '--effort-b') out.effortB = next()
+    else if (a === '--off-effort') out.offEffort = next()
+    else if (a === '--repeats' || a === '-r') out.repeats = Number(next() || 3)
+    else if (a === '--no-off-toggle') out.includeOffToggle = false
     else if (a === '--timeout-ms') out.timeoutMs = Number(next() || 30000)
     else if (a === '--write-config' || a === '-w') out.writeConfig = next()
     else if (a === '--provider') out.providerKey = next()
@@ -42,7 +43,7 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv.slice(2))
 
 if (args.help || !args.baseUrl || !args.model) {
-  console.log(`kv-probe — KV Prefix Cache effort-bucket isolation probe
+  console.log(`kv-probe v3.0.1 — KV Prefix Cache effort-bucket isolation probe
 
 Usage:
   node bin/kv-probe.mjs --base-url <URL> --model <MODEL> [options]
@@ -54,6 +55,9 @@ Options:
   -k, --api-key <key>        API key (or env API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY)
       --effort-a <level>     Baseline effort (default: low)
       --effort-b <level>     Cross-bucket effort (default: high)
+      --off-effort <level>   Thinking-off effort for off<->on probe (auto-detected per model)
+  -r, --repeats <n>          Alternating repeats per transition (default: 3)
+      --no-off-toggle        Skip off<->on thinking toggle probe
       --timeout-ms <ms>      Per-request timeout in ms (default: 30000)
   -w, --write-config <path>  Atomically write recommendedConfig into adaptive-effort.json (hot-reloaded)
       --provider <name>      Optional providerProfiles key when writing config

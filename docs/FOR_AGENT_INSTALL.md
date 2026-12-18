@@ -1,46 +1,45 @@
-# Agent Auto-Install SOP (`kv-aware-effort-router v3`)
+# Agent Auto-Install SOP (`kv-aware-effort-router v3.0.1`)
 
-> Hand this file to your coding agent (**DSH / DeepSeek Harness**, Claude Code, Codex, Cursor, etc.). The agent will detect your local setup, back up any edited files first, install the best integration path, run the 165-test verification suite, and report back.
+> Hand this file to your coding agent (**DSH / DeepSeek Harness**, Claude Code, Codex, Cursor, etc.). The agent will detect your local setup, back up any edited files first, install the best integration path, run the full offline verification suite, and report exact outputs back.
 
 ---
 
 ## Step 1: Detect Environment & Choose Path
 
-Inspect the user's machine and choose the cleanest path:
-
-1. **Path A — Native DSH Cordis Plugin (Best for DeepSeek Harness Desktop & `dsh web`, works for ALL configured APIs: GPT, Claude, Gemini, DeepSeek, Kimi, WorkBuddy, custom relays)**:
+1. **Path A — Native DSH Cordis Plugin (Recommended for DeepSeek Harness Desktop & `dsh web`)**:
    - Check if `~/.dsh/profiles/desktop` or `~/.dsh/profiles/web` exists.
-   - Install this repo as a DSH plugin:
+   - Back up `<profile>/package.json` (`package.json.bak-<timestamp>`) before editing.
+   - Install the plugin:
      - For `dsh web`: `dsh plugin --profile web add <repo-path-or-github:hollow-flow/kv-aware-effort-router>`
-     - For DSH Desktop: guide the user (or use DSH Plugin Manager) to add `<repo-path>` or `github:hollow-flow/kv-aware-effort-router` under **Plugins → Add Plugin**, then enable it.
-   - Do **NOT** delete or overwrite the user's existing providers; the plugin mounts non-destructive `<Provider> (Auto Effort)` wrapper groups with `Auto (KV-Aware)` as the default alongside all original manual levels.
+     - For DSH Desktop: install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) or link into `~/.dsh/profiles/desktop/package.json` (`dependencies` + `dsh.profile.bundles`) and run DSH's `pnpm install --prefer-offline`.
+   - Do **NOT** delete or overwrite existing providers. Reload DSH and verify `<Provider> (Auto Effort)` appears with **`Auto (KV-Aware)`** at the top of the effort picker.
+   - **Coexistence check**: If `@liustack/modlens` is installed and the user has text-only DeepSeek/GLM/MiMo models (such as `DeepSeek-V4-Pro`), inform the user that `modlens` may wrap `*-auto` unless `modlens` configures `discover` or `kv-aware-effort-router` configures `excludeProviders`.
 
-2. **Path B — WorkBuddyBridge Embedded Upgrade (Existing WorkBuddyBridge users)**:
-   - If `%LOCALAPPDATA%\WorkBuddyBridge\server.mjs` exists, back up `server.mjs`, `adaptive-effort.mjs`, and `adaptive-effort.json` with a `.bak-<timestamp>` suffix first.
-   - Copy `src/adaptive-effort.mjs`, `src/effort-map.mjs`, and `src/phase-router.mjs` into `%LOCALAPPDATA%\WorkBuddyBridge\`, preserve existing `adaptive-effort.json` (or copy `src/adaptive-effort.example.json`), and restart WorkBuddyBridge cleanly.
-
-3. **Path C — Universal Multi-Protocol Standalone Proxy (Any OpenAI / Anthropic / Gemini / Custom Relay Client)**:
+2. **Path B — Opt-In 4-Protocol Standalone Proxy (`STRICT_AUTO_MODE=1` default)**:
    - Copy `src/adaptive-effort.example.json` to `src/adaptive-effort.json`.
-   - Start `src/standalone-proxy.mjs` with `UPSTREAM_BASE_URL` or `UPSTREAMS_JSON` (set `STRICT_AUTO_MODE=1` if you want `:auto` suffix isolation so plain model names pass through untouched).
-   - Optionally run `node bin/kv-probe.mjs --base-url <URL> --model <MODEL> --api-key <KEY>` to empirically detect whether the upstream isolates KV Prefix Cache by effort bucket.
+   - Start `src/standalone-proxy.mjs` with `UPSTREAM_BASE_URL` or `UPSTREAMS_JSON`.
+   - Note that `STRICT_AUTO_MODE=1` is enabled by default: clients opt in via `:auto` suffix, `x-kv-auto: 1`, or `?kvAuto=1`, while plain requests, explicit manual effort/thinking params, and non-reasoning models (`gpt-4o`) pass through untouched.
+   - Run `node bin/kv-probe.mjs --base-url <URL> --model <MODEL> --api-key <KEY> --repeats 3 --write-config src/adaptive-effort.json` to empirically detect KV bucket isolation (`low↔high` and `off↔on`).
 
 ---
 
-## Step 2: Install Companion Anti-Overthink Rules (Recommended)
+## Step 2: Companion Anti-Overthink Rules (Optional)
 
 - Back up `~/.dsh/AGENTS.md` (if present) to `~/.dsh/AGENTS.md.bak-<timestamp>`.
-- Copy or merge `rules/AGENTS.md` into `~/.dsh/AGENTS.md` so simple factual queries stay concise (1–3 lines, answer-first) while complex tasks keep full engineering depth.
+- Merge `rules/AGENTS.md` into `~/.dsh/AGENTS.md`.
 
 ---
 
-## Step 3: Mandatory Self-Test & Verification
+## Step 3: Mandatory Self-Test & Real-Runtime Verification
 
-1. Run the offline verification suite (zero API cost):
+1. Run the offline test suite (zero API cost) and report the **verbatim** summary lines:
    ```bash
    npm test
    ```
-   Confirm **100% pass (0 failed)** across both `tests/v3-suite.test.mjs` (137 tests + 635 effort-map fuzz invariants) and `tests/router.test.mjs` (28 adversarial tests).
-2. If running in Proxy or WorkBuddyBridge mode, check:
-   - `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3"`.
-3. If running in Native DSH Plugin mode, confirm in DSH that `<Provider> (Auto Effort)` appears with **`Auto (KV-Aware)`** at the top of the effort dropdown while original manual levels remain selectable.
-4. Report exact backup paths, modified files, and test counts to the user.
+   This executes `tests/v3-suite.test.mjs`, `tests/router.test.mjs`, and `tests/repro-v301.test.mjs`.
+2. In Native DSH Plugin mode:
+   - Confirm `~/.dsh/kv-router-dsh.log` records `event: "register"` for the user's configured reasoning providers.
+   - Confirm `Auto (KV-Aware)` appears at the top of the effort dropdown while manual levels (`Off`/`Low`/`High`/`Max`) remain selectable and log `mode: "manual_passthrough"` when chosen.
+3. In Proxy mode:
+   - Verify `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3.0.1"`.
+4. Report exact backup paths, modified files, and raw test output to the user.

@@ -3,10 +3,12 @@
   "models": [
     "*"
   ],
-  "strictAutoMode": false,
+  "strictAutoMode": true,
+  "lockAfterFirstTurn": true,
   "kvBucketIsolated": true,
   "plannerExecutorMode": "off",
   "executorEffort": "medium",
+  "midRestartToolEffort": "medium",
   "downshiftMinTokens": 8192,
   "maxEscalationsPerSession": 1,
   "maxDownshiftsPerSession": 1,
@@ -19,9 +21,11 @@
   "hysteresisMinTokens": 1500,
   "shortMinHoldTurns": 2,
   "translateLowMinChars": 450,
-  "adaptiveWhenClientSendsHighInShort": true,
-  "adaptiveWhenClientSendsLowInShort": true,
+  "adaptiveWhenClientSendsHighInShort": false,
+  "adaptiveWhenClientSendsLowInShort": false,
   "allowModelPairSwitch": false,
+  "maxSessions": 200,
+  "sessionTtlMs": 1800000,
   "providerProfiles": {
     "openai-responses": {
       "kvBucketIsolated": true

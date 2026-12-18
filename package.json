@@ -1,0 +1,30 @@
+{
+  "name": "kv-aware-effort-router",
+  "version": "2.1.0",
+  "description": "Zero-dependency, KV-cache-safe adaptive reasoning_effort router and anti-overthinking kit for DeepSeek V4.1, DSH, and OpenAI-compatible coding agents.",
+  "type": "module",
+  "main": "./src/adaptive-effort.mjs",
+  "exports": {
+    ".": "./src/adaptive-effort.mjs"
+  },
+  "scripts": {
+    "test": "node tests/router.test.mjs",
+    "proxy": "node src/standalone-proxy.mjs",
+    "verify:live": "node tests/verify-live.mjs"
+  },
+  "keywords": [
+    "deepseek",
+    "reasoning-effort",
+    "kv-cache",
+    "llm-router",
+    "openai-proxy",
+    "coding-agent",
+    "dsh",
+    "anti-overthinking",
+    "adaptive-thinking"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+*.log
+*.bak*
+.DS_Store
+Thumbs.db
+src/adaptive-effort.json
+.env
+.env.local

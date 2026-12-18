@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "models": [
+    "deepseek-v4.1-flash"
+  ],
+  "capMaxTo": "low",
+  "shortSimpleEffort": "none",
+  "shortCodingEffort": "low",
+  "longSessionDefaultEffort": "low",
+  "deepEffort": "high",
+  "cacheProtectTokens": 24000,
+  "hysteresisMinTokens": 1500,
+  "shortMinHoldTurns": 2,
+  "translateLowMinChars": 450,
+  "adaptiveWhenClientSendsHighInShort": true,
+  "adaptiveWhenClientSendsLowInShort": true
+}

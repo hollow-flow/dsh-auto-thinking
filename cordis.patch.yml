@@ -1,0 +1,5 @@
+# DeepSeek Harness (DSH) bundle patch — mounts the zero-dependency
+# KV-Aware Adaptive Effort Router plugin (dsh/index.js via package root export).
+- insert:
+    - id: kv-aware-effort-router
+      name: 'kv-aware-effort-router'

@@ -1,8 +1,15 @@
 {
   "enabled": true,
   "models": [
-    "deepseek-v4.1-flash"
+    "*"
   ],
+  "strictAutoMode": false,
+  "kvBucketIsolated": true,
+  "plannerExecutorMode": "off",
+  "executorEffort": "medium",
+  "downshiftMinTokens": 8192,
+  "maxEscalationsPerSession": 1,
+  "maxDownshiftsPerSession": 1,
   "capMaxTo": "low",
   "shortSimpleEffort": "none",
   "shortCodingEffort": "low",
@@ -13,5 +20,14 @@
   "shortMinHoldTurns": 2,
   "translateLowMinChars": 450,
   "adaptiveWhenClientSendsHighInShort": true,
-  "adaptiveWhenClientSendsLowInShort": true
+  "adaptiveWhenClientSendsLowInShort": true,
+  "allowModelPairSwitch": false,
+  "providerProfiles": {
+    "openai-responses": {
+      "kvBucketIsolated": true
+    },
+    "anthropic-messages": {
+      "kvBucketIsolated": true
+    }
+  }
 }

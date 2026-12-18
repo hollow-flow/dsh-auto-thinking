@@ -1,29 +1,74 @@
 {
   "name": "kv-aware-effort-router",
-  "version": "2.1.0",
-  "description": "Zero-dependency, KV-cache-safe adaptive reasoning_effort router and anti-overthinking kit for DeepSeek V4.1, DSH, and OpenAI-compatible coding agents.",
+  "version": "3.0.0",
+  "description": "Zero-dependency, KV-cache-safe adaptive reasoning-effort router, multi-protocol proxy (OpenAI/Claude/Gemini/DeepSeek/Kimi/Qwen), and native DeepSeek Harness (DSH) Cordis plugin.",
   "type": "module",
-  "main": "./src/adaptive-effort.mjs",
-  "exports": {
-    ".": "./src/adaptive-effort.mjs"
+  "main": "./dsh/index.js",
+  "bin": {
+    "kv-effort-proxy": "./src/standalone-proxy.mjs",
+    "kv-probe": "./bin/kv-probe.mjs"
   },
+  "exports": {
+    ".": "./dsh/index.js",
+    "./dsh": "./dsh/index.js",
+    "./router": "./src/adaptive-effort.mjs",
+    "./proxy": "./src/standalone-proxy.mjs",
+    "./adapters": "./src/provider-adapters.mjs",
+    "./effort-map": "./src/effort-map.mjs",
+    "./phase-router": "./src/phase-router.mjs",
+    "./kv-probe": "./src/kv-probe-core.mjs",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "dsh",
+    "src",
+    "bin",
+    "rules",
+    "skills",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "test": "node tests/router.test.mjs",
+    "test": "node tests/v3-suite.test.mjs && node tests/router.test.mjs",
+    "test:v2": "node tests/router.test.mjs",
+    "test:v3": "node tests/v3-suite.test.mjs",
     "proxy": "node src/standalone-proxy.mjs",
+    "probe": "node bin/kv-probe.mjs",
     "verify:live": "node tests/verify-live.mjs"
   },
   "keywords": [
     "deepseek",
+    "dsh",
+    "dsh-plugin",
+    "agent-skill",
     "reasoning-effort",
     "kv-cache",
     "llm-router",
     "openai-proxy",
+    "anthropic",
+    "gemini",
     "coding-agent",
-    "dsh",
     "anti-overthinking",
     "adaptive-thinking"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hollow-flow/kv-aware-effort-router.git"
+  },
+  "homepage": "https://github.com/hollow-flow/kv-aware-effort-router#readme",
+  "bugs": {
+    "url": "https://github.com/hollow-flow/kv-aware-effort-router/issues"
+  },
+  "dependencies": {},
   "engines": {
     "node": ">=18.0.0"
   }

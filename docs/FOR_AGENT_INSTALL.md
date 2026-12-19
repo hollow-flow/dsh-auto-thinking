@@ -1,4 +1,4 @@
-# Agent Auto-Install SOP (`kv-aware-effort-router v3.1.1`)
+# Agent Auto-Install SOP (`dsh-auto-thinking v3.1.1`)
 
 > Hand this file to your coding agent (**DSH / DeepSeek Harness**, Claude Code, Codex, Cursor, etc.). The agent will detect your local setup, back up any edited files first, install the best integration path, run the full offline verification suite, and report exact outputs back.
 
@@ -10,9 +10,9 @@
    - Check if `~/.dsh/profiles/desktop` or `~/.dsh/profiles/web` exists.
    - Back up `<profile>/package.json` (`package.json.bak-<timestamp>`) before editing.
    - Install the plugin:
-     - For `dsh web`: `dsh plugin --profile web add <repo-path-or-github:hollow-flow/kv-aware-effort-router>`
-     - For DSH Desktop: install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) or link into `~/.dsh/profiles/desktop/package.json` (`dependencies` + `dsh.profile.bundles`) and run DSH's `pnpm install --prefer-offline`.
-   - **RECOMMENDED INSTALLATION**: Install from a release package / GitHub tag (e.g., `github:hollow-flow/kv-aware-effort-router#v3.1.1` or a release `.tgz` tarball), NOT via `link:` to a live development directory.
+     - For `dsh web`: `dsh plugin --profile web add <repo-path-or-github:hollow-flow/dsh-auto-thinking>`
+     - For DSH Desktop: install via **Plugins → Add Plugin** (`github:hollow-flow/dsh-auto-thinking` or local directory) or link into `~/.dsh/profiles/desktop/package.json` (`dependencies` + `dsh.profile.bundles`) and run DSH's `pnpm install --prefer-offline`.
+   - **RECOMMENDED INSTALLATION**: Install from a release package / GitHub tag (e.g., `github:hollow-flow/dsh-auto-thinking#v3.1.1` or a release `.tgz` tarball), NOT via `link:` to a live development directory.
    - **CRITICAL SAFETY RULE**: Do **NOT** modify external bridge files on disk (such as `WorkBuddyBridge/server.mjs`, tokens, login/budget/TPD scripts) and do **NOT** overwrite existing providers or `defaultEffort`. Note transparently to the user that In-Place Mode wraps existing DSH adapter methods in memory and reads DSH's internal `llm.adapters` `Map` (without patching `llm.registerAdapter`).
    - Reload DSH and verify **zero duplicate `(Auto Effort)` groups** appear — instead, open the effort dropdown directly on the user's existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and confirm **`Auto (KV-Aware)`** appears alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`).
    - **Before/after uninstalling**: Run `node bin/kv-router-reset.mjs --apply` to remove `reasoningEffort: auto` from `cordis.patch.yml`, and remind the user to switch any previously-`Auto` sessions back to `Default`.

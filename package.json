@@ -1,5 +1,5 @@
 {
-  "name": "kv-aware-effort-router",
+  "name": "dsh-auto-thinking",
   "version": "3.1.1",
   "description": "Zero-dependency, KV-cache-safe adaptive reasoning-effort router, multi-protocol proxy (OpenAI/Claude/Gemini/DeepSeek/Kimi/Qwen), and native DeepSeek Harness (DSH) Cordis plugin.",
   "type": "module",
@@ -66,11 +66,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hollow-flow/kv-aware-effort-router.git"
+    "url": "git+https://github.com/hollow-flow/dsh-auto-thinking.git"
   },
-  "homepage": "https://github.com/hollow-flow/kv-aware-effort-router#readme",
+  "homepage": "https://github.com/hollow-flow/dsh-auto-thinking#readme",
   "bugs": {
-    "url": "https://github.com/hollow-flow/kv-aware-effort-router/issues"
+    "url": "https://github.com/hollow-flow/dsh-auto-thinking/issues"
   },
   "dependencies": {},
   "engines": {

@@ -1,4 +1,4 @@
-# kv-aware-effort-router (v3.1.1)
+# dsh-auto-thinking (v3.1.1)
 
 > **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native in-place DeepSeek Harness (DSH) Cordis plugin — adds `Auto (KV-Aware)` directly to existing models with zero duplicate groups, untouched bridge files on disk, and strict manual preservation.**
 
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./CHANGELOG.md">Changelog</a> | <a href="./docs/BENCHMARKS.md">Benchmarks</a> | <a href="./docs/FOR_AGENT_INSTALL.md">Auto-Install via Your Agent</a> | <a href="./skills/kv-aware-effort-router/SKILL.md">Agent Skill</a>
+  <b>English</b> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./CHANGELOG.md">Changelog</a> | <a href="./docs/BENCHMARKS.md">Benchmarks</a> | <a href="./docs/FOR_AGENT_INSTALL.md">Auto-Install via Your Agent</a> | <a href="./skills/dsh-auto-thinking/SKILL.md">Agent Skill</a>
 </p>
 
 ---
@@ -25,7 +25,7 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
 2. **Naive mid-session effort switching destroys KV Prefix Cache**: Empirical multi-trial probing (`bin/kv-probe.mjs --repeats 3`, alternating `A→A→B` / `B→B→A`) proves upstreams like **DeepSeek V4.1 Flash** (`same=91.5%/92.4%` → **`cross=0%`**) and **Step-5 Preview** (`same=98.4%` → **`cross=0%`**) strictly partition KV Prefix Cache by reasoning effort across **both** `low↔high` and `off↔on` transitions.
 3. **Manual UI vs Auto-Router Conflict**: Without explicit opt-in, an effort router overwrites manual user selections or injects unsupported parameters into non-reasoning models (such as `gpt-4o`).
 
-**`kv-aware-effort-router v3.1.1`** solves these with **zero runtime dependencies**:
+**`dsh-auto-thinking v3.1.1`** solves these with **zero runtime dependencies**:
 * 🔌 **Native In-Place DSH Cordis Plugin (`dsh/index.js`, default `mode: 'inplace'`)**: Adds **`Auto (KV-Aware)`** directly into each existing reasoning-capable model's dropdown with **ZERO duplicate provider groups**, **ZERO `@liustack/modlens` group duplication**, and **100% native `replayState` preservation**.
   * **How it works (honest runtime disclosure)**: Never modifies external bridge files on disk (`WorkBuddyBridge/server.mjs`, credentials, budget/TPD scripts) and **does not patch `llm.registerAdapter`**. Inside DSH's memory, it reads DSH's internal `llm.adapters` `Map`, wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods, and refreshes UI catalogs via `llm/models-updated` / `llm.emitAdaptersUpdated()`. If a future DSH upgrade hides `llm.adapters`, the plugin logs a warning and stays **inactive** (never silently creates duplicate groups unless you explicitly set `mode: 'sibling'`).
   * Preserves each model's original default effort (`defaultToAuto: false` by default) — `Default` (`Provider default`), `Off`, `Low`, `Medium`, `High`, and `Max` all remain intact.
@@ -59,9 +59,9 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
 
 * **`dsh web`**:
   ```bash
-  dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router
+  dsh plugin --profile web add github:hollow-flow/dsh-auto-thinking
   ```
-* **DSH Desktop**: Install via **Plugins → Add Plugin** (`github:hollow-flow/kv-aware-effort-router` or local directory) and reload.
+* **DSH Desktop**: Install via **Plugins → Add Plugin** (`github:hollow-flow/dsh-auto-thinking` or local directory) and reload.
 
 After reload, **no duplicate provider groups** are created — simply stay on your existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and open its reasoning effort dropdown to see **`Auto (KV-Aware)`** alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`). External bridge files on disk (`WorkBuddyBridge/server.mjs`), credentials, and original defaults remain untouched. Audit logging is OFF by default (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` writes rotating 5 MB logs to `~/.dsh/kv-router-dsh.log`).
 
@@ -76,8 +76,8 @@ After reload, **no duplicate provider groups** are created — simply stay on yo
 Requires **Node.js ≥ 18**, zero `npm install`:
 
 ```bash
-git clone https://github.com/hollow-flow/kv-aware-effort-router.git
-cd kv-aware-effort-router
+git clone https://github.com/hollow-flow/dsh-auto-thinking.git
+cd dsh-auto-thinking
 
 # Run full offline suite (216 tests + 635 effort-map fuzz invariants, 0 API cost)
 npm test
@@ -151,7 +151,7 @@ src/provider-adapters.mjs          4-protocol adapter (OpenAI Chat/Responses, An
 src/standalone-proxy.mjs           Opt-in multi-protocol HTTP proxy (abort on disconnect, invalid-JSON passthrough)
 src/kv-probe-core.mjs              Multi-trial alternating KV probe (low<->high + off<->on, messages cache_control)
 bin/kv-probe.mjs                   CLI wrapper with --repeats and --write-config
-skills/kv-aware-effort-router/     Standard Agent Skill (SKILL.md)
+skills/dsh-auto-thinking/          Standard Agent Skill (SKILL.md)
 rules/AGENTS.md                    Companion prompt-layer anti-overthinking guidelines
 tests/v3-suite.test.mjs            143 unit, adversarial, plugin & HTTP loopback tests (+ 635 fuzz)
 tests/router.test.mjs              28 classifier & lock-after-first-turn regression tests

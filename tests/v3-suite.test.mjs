@@ -1911,9 +1911,10 @@ test('[gating-3] cordis.patch.yml is portable (zero absolute paths) & package.js
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..')
   const cordisYml = fs.readFileSync(path.join(repoRoot, 'cordis.patch.yml'), 'utf8')
   assert.equal(/[A-Za-z]:\\|\/Users\/|\/home\//.test(cordisYml), false)
-  assert.ok(cordisYml.includes('kv-aware-effort-router'))
+  assert.ok(cordisYml.includes('dsh-auto-thinking'))
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
+  assert.equal(pkg.name, 'dsh-auto-thinking')
   assert.equal(pkg.version, '3.1.1')
   assert.deepEqual(pkg.dependencies, {})
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')

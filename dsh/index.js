@@ -30,7 +30,7 @@ import path from 'node:path'
 import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
 import { extractSupportedEffortIds, mapLogicalEffortToSupported } from '../src/effort-map.mjs'
 
-export const name = 'kv-aware-effort-router'
+export const name = 'dsh-auto-thinking'
 export const inject = ['llm']
 
 export const KV_WRAPPED_SYMBOL = Symbol.for('kv-router.wrapped')
@@ -732,7 +732,7 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
     try {
       if (typeof current.registration === 'function') current.registration()
     } catch (error) {
-      console.error(`[kv-aware-effort-router] failed to unregister ${current.providerId}: ${error}`)
+      console.error(`[dsh-auto-thinking] failed to unregister ${current.providerId}: ${error}`)
     } finally {
       selfMutating--
     }
@@ -953,10 +953,10 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
         error?.code === 'DUPLICATE_ADAPTER' || /\balready registered\b|\bduplicate (adapter|provider)\b/i.test(String(error))
       if (duplicate) {
         claimedElsewhere.add(providerId)
-        console.error(`[kv-aware-effort-router] ${providerId} already registered by another holder; tracking as claimedElsewhere`)
+        console.error(`[dsh-auto-thinking] ${providerId} already registered by another holder; tracking as claimedElsewhere`)
         return false
       }
-      console.error(`[kv-aware-effort-router] registerAdapter skipped for ${providerId}: ${error}`)
+      console.error(`[dsh-auto-thinking] registerAdapter skipped for ${providerId}: ${error}`)
       return false
     } finally {
       selfMutating--
@@ -1097,7 +1097,7 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
         if (unresolved) scheduleRetry()
       } catch (error) {
         if (active) {
-          console.error(`[kv-aware-effort-router] discovery sweep error: ${error}`)
+          console.error(`[dsh-auto-thinking] discovery sweep error: ${error}`)
           scheduleRetry()
         }
       }
@@ -1172,7 +1172,7 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
   if (!llm || !(llm.adapters instanceof Map)) {
     const warn = typeof ctx?.logger?.warn === 'function' ? ctx.logger.warn.bind(ctx.logger) : console.warn
     warn(
-      '[kv-aware-effort-router] In-place mode requires DSH internal llm.adapters Map (not exposed in this runtime). Plugin stays inactive with zero duplicate groups; set mode: "sibling" explicitly to opt into separate provider groups.',
+      '[dsh-auto-thinking] In-place mode requires DSH internal llm.adapters Map (not exposed in this runtime). Plugin stays inactive with zero duplicate groups; set mode: "sibling" explicitly to opt into separate provider groups.',
     )
     return Object.assign(() => {}, {
       sweep: async () => {},

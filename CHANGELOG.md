@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `kv-aware-effort-router` are documented here.
+All notable changes to `dsh-auto-thinking` are documented here.
 
 ## [3.1.1] - 2026-12-18
 

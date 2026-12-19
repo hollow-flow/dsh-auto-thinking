@@ -1,5 +1,5 @@
 ---
-name: kv-aware-effort-router
+name: dsh-auto-thinking
 description: KV-cache-aware adaptive reasoning-effort router and anti-overthinking kit for DeepSeek Harness (DSH), OpenAI GPT/o-series, Anthropic Claude, Google Gemini, DeepSeek, Kimi, Qwen, GLM, and custom APIs. Use when the user wants to stop overthinking latency, add an Auto (KV-Aware) effort level in DSH for configured API providers, probe upstream KV cache bucket isolation, or run the opt-in multi-protocol proxy.
 ---
 
@@ -11,8 +11,8 @@ Reduce overthinking latency on simple questions while protecting KV Prefix Cache
 
 ### Path A: Native DSH Cordis Plugin (Live-Verified in DeepSeek Harness)
 1. Install into the target DSH profile:
-   - **`dsh web`**: `dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router`
-   - **DSH Desktop**: Plugins → Add Plugin → `github:hollow-flow/kv-aware-effort-router` (or local folder) → Enable & reload.
+   - **`dsh web`**: `dsh plugin --profile web add github:hollow-flow/dsh-auto-thinking`
+   - **DSH Desktop**: Plugins → Add Plugin → `github:hollow-flow/dsh-auto-thinking` (or local folder) → Enable & reload.
 2. Behavior after reload (default **In-Place Mode**):
    - Reads DSH's internal `llm.adapters` `Map` and wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory (does **NOT** patch `llm.registerAdapter`, and never modifies external bridge files on disk such as `WorkBuddyBridge/server.mjs`). Adds **`Auto (KV-Aware)`** directly into existing models with **ZERO duplicate `(Auto Effort)` groups** and **ZERO `@liustack/modlens` group duplication**.
    - If a future DSH version hides `llm.adapters`, logs a warning and stays inactive instead of silently creating duplicate groups (explicit `mode: 'sibling'` required for separate groups).

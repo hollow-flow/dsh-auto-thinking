@@ -1,4 +1,4 @@
-# kv-aware-effort-router (v3.1.1)
+# dsh-auto-thinking (v3.1.1)
 
 > **KV-Cache 感知自适应思考路由 + 默认严格显式触发四协议透明代理 + DSH 原生原位插件——直接给现有模型下拉框增加 `Auto (KV-Aware)`，零重复模型分组、不改磁盘桥接脚本、严格保留原默认与手动档位。**
 
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> | <b>简体中文</b> | <a href="./CHANGELOG.md">更新日志</a> | <a href="./docs/BENCHMARKS.md">完整压测报告</a> | <a href="./docs/FOR_AGENT_INSTALL.md">交给你的 DSH 自动安装</a> | <a href="./skills/kv-aware-effort-router/SKILL.md">Agent Skill</a>
+  <a href="./README.md">English</a> | <b>简体中文</b> | <a href="./CHANGELOG.md">更新日志</a> | <a href="./docs/BENCHMARKS.md">完整压测报告</a> | <a href="./docs/FOR_AGENT_INSTALL.md">交给你的 DSH 自动安装</a> | <a href="./skills/dsh-auto-thinking/SKILL.md">Agent Skill</a>
 </p>
 
 ---
@@ -49,9 +49,9 @@
 
 * **`dsh web`**：
   ```bash
-  dsh plugin --profile web add github:hollow-flow/kv-aware-effort-router
+  dsh plugin --profile web add github:hollow-flow/dsh-auto-thinking
   ```
-* **DSH 桌面端**：通过 **插件 → 添加插件** 安装 `github:hollow-flow/kv-aware-effort-router`（或本地目录）并重启/重载。
+* **DSH 桌面端**：通过 **插件 → 添加插件** 安装 `github:hollow-flow/dsh-auto-thinking`（或本地目录）并重启/重载。
 * 启用后**不会产生任何重复分组**——直接留在你原来的模型（如 `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`）上，点开推理等级下拉框即可看到原有的 `Default`/`Off`/`Low`/`High`/`Max` 全部保留，同时新增 **`Auto (KV-Aware)`**！选回 `Default` 或手动档即 100% 原对象透传，不改磁盘上的 `WorkBuddyBridge` 或任何外部桥接脚本。审计日志**默认关闭**（需排障时设置 `auditLog: true` 或环境变量 `KV_ROUTER_AUDIT_LOG=1`，写入 `~/.dsh/kv-router-dsh.log` 并在满 5 MB 时自动轮转）。
 * **禁用/卸载前后的干净清理**：
   1. 运行 `node bin/kv-router-reset.mjs --dry-run`（确认后 `--apply`）可自动备份并清理 `~/.dsh/profiles/*/cordis.patch.yml` 中残留的 `reasoningEffort: auto`；
@@ -62,8 +62,8 @@
 
 仅需 **Node.js ≥ 18**，零第三方依赖：
 ```bash
-git clone https://github.com/hollow-flow/kv-aware-effort-router.git
-cd kv-aware-effort-router
+git clone https://github.com/hollow-flow/dsh-auto-thinking.git
+cd dsh-auto-thinking
 
 # 跑全量 216 条离线单测 + 635 组 effort 映射 Fuzz（零 API 费用）
 npm test

@@ -1,4 +1,4 @@
-# Agent Auto-Install SOP (`dsh-auto-thinking v3.1.1`)
+# Agent Auto-Install SOP (`dsh-auto-thinking v3.2.0`)
 
 > Hand this file to your coding agent (**DSH / DeepSeek Harness**, Claude Code, Codex, Cursor, etc.). The agent will detect your local setup, back up any edited files first, install the best integration path, run the full offline verification suite, and report exact outputs back.
 
@@ -12,9 +12,9 @@
    - Install the plugin:
      - For `dsh web`: `dsh plugin --profile web add <repo-path-or-github:hollow-flow/dsh-auto-thinking>`
      - For DSH Desktop: install via **Plugins → Add Plugin** (`github:hollow-flow/dsh-auto-thinking` or local directory) or link into `~/.dsh/profiles/desktop/package.json` (`dependencies` + `dsh.profile.bundles`) and run DSH's `pnpm install --prefer-offline`.
-   - **RECOMMENDED INSTALLATION**: Install from a release package / GitHub tag (e.g., `github:hollow-flow/dsh-auto-thinking#v3.1.1` or a release `.tgz` tarball), NOT via `link:` to a live development directory.
+   - **RECOMMENDED INSTALLATION**: Install from a release package / GitHub tag (e.g., `github:hollow-flow/dsh-auto-thinking#v3.2.0` or a release `.tgz` tarball), NOT via `link:` to a live development directory.
    - **CRITICAL SAFETY RULE**: Do **NOT** modify external bridge files on disk (such as `WorkBuddyBridge/server.mjs`, tokens, login/budget/TPD scripts) and do **NOT** overwrite existing providers or `defaultEffort`. Note transparently to the user that In-Place Mode wraps existing DSH adapter methods in memory and reads DSH's internal `llm.adapters` `Map` (without patching `llm.registerAdapter`).
-   - Reload DSH and verify **zero duplicate `(Auto Effort)` groups** appear — instead, open the effort dropdown directly on the user's existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and confirm **`Auto (KV-Aware)`** appears alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`).
+   - Reload DSH and verify **zero duplicate `(Auto Effort)` groups** appear — instead, open the effort dropdown directly on the user's existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and confirm **`Auto`** appears alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`), and the compact preset pill appears in the composer toolbar left of the model selector (popover/cycle-preset defaults: Desktop `Ctrl+Shift+Y` / `Ctrl+Shift+E`, macOS `⌘⇧Y` / `⌘⇧E`; Web `Ctrl+Alt+Y` / `Ctrl+Alt+E`, macOS `⌘⌥Y` / `⌘⌥E`; Linux defaults unassigned — customizable in **Settings → Shortcuts**).
    - **Before/after uninstalling**: Run `node bin/kv-router-reset.mjs --apply` to remove `reasoningEffort: auto` from `cordis.patch.yml`, and remind the user to switch any previously-`Auto` sessions back to `Default`.
 
 2. **Path B — Opt-In 4-Protocol Standalone Proxy (`STRICT_AUTO_MODE=1` default)**:
@@ -40,8 +40,9 @@
    ```
    This executes `tests/v3-suite.test.mjs`, `tests/router.test.mjs`, and `tests/repro-v301.test.mjs`.
 2. In Native DSH Plugin mode:
-   - Confirm **`Auto (KV-Aware)`** appears in-place inside existing models' effort dropdowns (with **zero duplicate provider groups**), while `Default` and manual levels (`Off`/`Low`/`High`/`Max`) remain selectable.
+   - Confirm **`Auto`** appears in-place inside existing models' effort dropdowns (with **zero duplicate provider groups**), while `Default` and manual levels (`Off`/`Low`/`High`/`Max`) remain selectable.
+   - Confirm the compact preset pill appears in `conversation.input.right` (left of the model selector) and both shortcuts (`auto-thinking.cycle-preset` / `auto-thinking.toggle-panel`) appear in **Settings → Shortcuts** (no `/thinking` slash command is registered).
    - Audit logging is OFF by default; to verify routing logs during setup, run with `KV_ROUTER_AUDIT_LOG=1` (or `auditLog: true`) and check `~/.dsh/kv-router-dsh.log` for `decorate_inplace` / `auto_routed` / `manual_passthrough`.
 3. In Proxy mode:
-   - Verify `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3.1.1"`.
+   - Verify `GET http://127.0.0.1:<PORT>/v1/adaptive` returns `"ok": true, "version": "v3.2.0"`.
 4. Report exact backup paths, modified files, and raw test output to the user.

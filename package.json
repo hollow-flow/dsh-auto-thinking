@@ -1,6 +1,7 @@
 {
   "name": "dsh-auto-thinking",
-  "version": "3.1.1",
+  "version": "3.2.0",
+  "icon": "assets/icon.svg",
   "description": "Zero-dependency, KV-cache-safe adaptive reasoning-effort router, multi-protocol proxy (OpenAI/Claude/Gemini/DeepSeek/Kimi/Qwen), and native DeepSeek Harness (DSH) Cordis plugin.",
   "type": "module",
   "main": "./dsh/index.js",
@@ -18,20 +19,28 @@
     "./effort-map": "./src/effort-map.mjs",
     "./phase-router": "./src/phase-router.mjs",
     "./kv-probe": "./src/kv-probe-core.mjs",
+    "./client": "./dsh/client.js",
     "./package.json": "./package.json"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [],
+      "platform": "web",
+      "immediately": true
     }
   },
   "files": [
+    "assets",
     "dsh",
     "src",
     "bin",
     "rules",
     "skills",
-    "docs",
+    "docs/BENCHMARKS.md",
+    "docs/FOR_AGENT_INSTALL.md",
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",

@@ -8,11 +8,17 @@ import path from 'node:path'
 import http from 'node:http'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
+import { Readable } from 'node:stream'
+import { createAdaptiveRouter, detectUserRetryFeedback } from '../src/adaptive-effort.mjs'
 import { adaptHttpRequest, detectOpenAIChatDialect } from '../src/provider-adapters.mjs'
 import { runLiveKvProbe } from '../src/kv-probe-core.mjs'
 import { createProxyServer } from '../src/standalone-proxy.mjs'
-import { registerAutoEffortProviders, KV_INPLACE_SYMBOL } from '../dsh/index.js'
+import {
+  apply as applyDshPlugin,
+  registerAutoEffortProviders,
+  withAutoEffortModelInfo,
+  KV_INPLACE_SYMBOL,
+} from '../dsh/index.js'
 import { resetAutoEffortInDshDir } from '../bin/kv-router-reset.mjs'
 
 const tests = []
@@ -1220,7 +1226,7 @@ test('[DS-Final #6] HTTP loopback ?kvAuto=1 opts in & strips kvAuto from upstrea
 // ============================================================================
 // v3.1.0 In-Place Mode Tests (Zero Duplicate Provider Groups, Native Replay)
 // ============================================================================
-test('[v3.1 In-Place] injects Auto (KV-Aware) directly into existing & late-mounted providers with ZERO duplicate groups', async () => {
+test('[v3.1 In-Place] injects Auto directly into existing & late-mounted providers with ZERO duplicate groups', async () => {
   const adapters = new Map()
   const streamCalls = []
   const llm = {
@@ -1299,10 +1305,10 @@ test('[v3.1 In-Place] injects Auto (KV-Aware) directly into existing & late-moun
   assert.equal(sharedPiAiAdapter[KV_INPLACE_SYMBOL], true)
   assert.ok(emittedEvents.includes('llm/models-updated:workbuddy'))
 
-  // 2. workbuddy routable model gets Auto (KV-Aware) at index 0 WITHOUT overwriting original defaultEffort (undefined -> keeps Provider Default!)
+  // 2. workbuddy routable model gets Auto at index 0 WITHOUT overwriting original defaultEffort (undefined -> keeps Provider Default!)
   const wbInfo = await sharedPiAiAdapter.resolveModel('workbuddy', 'deepseek-v4.1-flash')
   assert.equal(wbInfo.reasoning.efforts[0].id, 'auto')
-  assert.equal(wbInfo.reasoning.efforts[0].name, 'Auto (KV-Aware)')
+  assert.equal(wbInfo.reasoning.efforts[0].name, 'Auto')
   assert.equal(wbInfo.reasoning.defaultEffort, undefined, 'In-Place default MUST preserve original defaultEffort (zero silent hijacking)!')
   assert.deepEqual(wbInfo.reasoning.efforts.map((e) => e.id), ['auto', 'off', 'low', 'high', 'max'])
 
@@ -1855,6 +1861,462 @@ test('[v3.1.1 P2] kv-router-reset CLI works via child-process spawn under Chines
     assert.ok(after.includes('preference: dark'))
   } finally {
     fs.rmSync(baseTmp, { recursive: true, force: true })
+  }
+})
+
+// ============================================================================
+// v3.2.0 Feature Suite (6 core areas)
+// ============================================================================
+test('[v3.2.0 #1] pure "Auto" default label and optional config.autoLabel override', async () => {
+  const baseInfo = {
+    id: 'deepseek-v4.1-flash',
+    name: 'DeepSeek',
+    reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+  }
+  assert.equal(withAutoEffortModelInfo(baseInfo, 'wb').reasoning.efforts[0].name, 'Auto')
+  assert.equal(withAutoEffortModelInfo(baseInfo, 'wb', { autoLabel: 'Smart Auto' }).reasoning.efforts[0].name, 'Smart Auto')
+
+  const adapters = new Map()
+  const adapter = {
+    async resolveModel(provider, model) {
+      return { ...baseInfo, provider, id: model }
+    },
+    async prepareCall(provider, model) {
+      return { model: { ...baseInfo, provider, id: model }, stream: async function* () { yield { type: 'finish' } } }
+    },
+  }
+  adapters.set('wb', { adapter })
+  const llm = { adapters, registerAdapter: () => () => {} }
+  const dispose = registerAutoEffortProviders({ llm }, { configDir: null, autoLabel: '智能自适应' })
+  await dispose.sweep()
+  assert.equal((await adapter.resolveModel('wb', 'deepseek-v4.1-flash')).reasoning.efforts[0].name, '智能自适应')
+  assert.equal((await adapter.prepareCall('wb', 'deepseek-v4.1-flash')).model.reasoning.efforts[0].name, '智能自适应')
+  dispose()
+})
+
+test('[v3.2.0 #2] cross-model stale "auto" crash guard on 0/1-effort models preserves non-auto object identity', async () => {
+  const adapters = new Map()
+  const seen = []
+  const models = {
+    single: {
+      provider: 'wb',
+      id: 'single',
+      name: 'Single',
+      reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' },
+    },
+    none: {
+      provider: 'wb',
+      id: 'none',
+      name: 'NoEffort',
+    },
+    multi: {
+      provider: 'wb',
+      id: 'multi',
+      name: 'Multi',
+      reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+    },
+  }
+  const adapter = {
+    async resolveModel(_p, m) {
+      return models[m]
+    },
+    async prepareCall(_p, m) {
+      const info = models[m]
+      return {
+        model: info,
+        stream: async function* (opts) {
+          if (opts.reasoningEffort === 'auto') throw new Error('UNSUPPORTED_REASONING_EFFORT: auto')
+          if (info.reasoning?.efforts && opts.reasoningEffort !== undefined) {
+            if (!info.reasoning.efforts.some((e) => e.id === opts.reasoningEffort)) {
+              throw new Error(`UNSUPPORTED_REASONING_EFFORT: ${opts.reasoningEffort}`)
+            }
+          }
+          seen.push(opts)
+          yield { type: 'finish' }
+        },
+      }
+    },
+  }
+  adapters.set('wb', { adapter })
+  const llm = { adapters, registerAdapter: () => () => {} }
+  const dispose = registerAutoEffortProviders({ llm }, { configDir: null })
+  await dispose.sweep()
+
+  // 1-effort model with stale 'auto' -> falls back to defaultEffort ('high'), never throws!
+  const pSingle = await adapter.prepareCall('wb', 'single')
+  assert.deepEqual(pSingle.model.reasoning.efforts.map((e) => e.id), ['high'])
+  for await (const _ of pSingle.stream({ provider: 'wb', model: 'single', reasoningEffort: 'auto', messages: [] })) {}
+  assert.equal(seen.at(-1).reasoningEffort, 'high')
+
+  // 1-effort model with manual 'high' -> exact same object reference (zero clone)!
+  const frozenManual = Object.freeze({ provider: 'wb', model: 'single', reasoningEffort: 'high', messages: [] })
+  for await (const _ of pSingle.stream(frozenManual)) {}
+  assert.equal(seen.at(-1), frozenManual)
+
+  // 0-effort model with stale 'auto' -> deletes reasoningEffort cleanly, never throws!
+  const pNone = await adapter.prepareCall('wb', 'none')
+  for await (const _ of pNone.stream({ provider: 'wb', model: 'none', reasoningEffort: 'auto', messages: [] })) {}
+  assert.equal('reasoningEffort' in seen.at(-1), false)
+
+  // 0-effort model with undefined effort -> exact same object reference (zero clone)!
+  const frozenNone = Object.freeze({ provider: 'wb', model: 'none', messages: [] })
+  for await (const _ of pNone.stream(frozenNone)) {}
+  assert.equal(seen.at(-1), frozenNone)
+
+  dispose()
+})
+
+test('[v3.2.0 #3] presets (fast/balanced/deep + explicit override) & kv_long_init_deep vs [R5/F6] low floor', () => {
+  // Preset fast: shortCodingEffort=none, deepEffort=medium
+  const rFast = R({ preset: 'fast' })
+  assert.equal(rFast.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'none')
+  assert.equal(
+    rFast.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+    'medium',
+  )
+
+  // Explicit field overrides preset
+  const rFastOverride = R({ preset: 'fast', shortCodingEffort: 'low', deepEffort: 'high' })
+  assert.equal(
+    rFastOverride.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort,
+    'low',
+  )
+  assert.equal(
+    rFastOverride.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+    'high',
+  )
+
+  // Preset deep: shortSimpleEffort=none, shortCodingEffort=medium, deepEffort=high
+  const rDeep = R({ preset: 'deep' })
+  assert.equal(rDeep.route({ model: 'm', messages: [{ role: 'user', content: 'Redis 默认端口是多少？' }] }, { forceAuto: true }).effort, 'none')
+  assert.equal(rDeep.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'medium')
+  assert.equal(
+    rDeep.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+    'high',
+  )
+
+  // Large context (120k system) Turn 1 complex -> kv_long_init_deep (high), Turn 2 -> kv_cache_sticky (high)
+  const rLong = R()
+  const bigSys = { role: 'system', content: 'S'.repeat(120000) }
+  const complexUser = { role: 'user', content: '设计一个支持幂等、熔断、降级和死锁检测的分布式架构方案并输出时序图' }
+  const d1 = rLong.route({ model: 'm', messages: [bigSys, complexUser] }, { forceAuto: true, sessionId: 'long-deep' })
+  assert.equal(d1.effort, 'high')
+  assert.equal(d1.reason, 'kv_long_init_deep')
+  const d2 = rLong.route(
+    { model: 'm', messages: [bigSys, complexUser, { role: 'assistant', content: 'ok' }, { role: 'user', content: '好的' }] },
+    { forceAuto: true, sessionId: 'long-deep' },
+  )
+  assert.equal(d2.effort, 'high')
+  assert.equal(d2.reason, 'kv_cache_sticky')
+
+  // Large context (120k system) Turn 1 simple '好的' -> kv_long_init_low (low, NEVER off!)
+  const dSimple = rLong.route({ model: 'm', messages: [bigSys, { role: 'user', content: '好的' }] }, { forceAuto: true, sessionId: 'long-simple' })
+  assert.equal(dSimple.effort, 'low')
+  assert.equal(dSimple.reason, 'kv_long_init_low')
+})
+
+test('[v3.2.0 #4] user_retry_escalate self-heals once on correction feedback and ignores code/quotes/logs/long text', () => {
+  // Unit checks for false-positive guards
+  assert.equal(detectUserRetryFeedback('不对，还是报错了'), true)
+  assert.equal(detectUserRetryFeedback("That didn't work, still broken"), true)
+  assert.equal(detectUserRetryFeedback('wrong answer, please check again'), true)
+  assert.equal(detectUserRetryFeedback('帮我检查：\n```\n// 还是报错\nconsole.log("wrong answer")\n```'), false)
+  assert.equal(detectUserRetryFeedback('> 你上次说错了\n谢谢'), false)
+  assert.equal(detectUserRetryFeedback('[ERROR] still fails on port 8080'), false)
+  assert.equal(detectUserRetryFeedback('日志显示 "does not work"'), false)
+  assert.equal(detectUserRetryFeedback('不对'.repeat(90)), false)
+
+  // Live router flow: Turn 1 simple -> none, Turn 2 correction -> user_retry_escalate (high), Turn 3 stays high
+  const r = R()
+  const u1 = { role: 'user', content: '你好' }
+  const d1 = r.route({ model: 'm', messages: [u1] }, { forceAuto: true, sessionId: 'retry-1' })
+  assert.equal(d1.effort, 'none')
+
+  const a1 = { role: 'assistant', content: '你好！' }
+  const u2 = { role: 'user', content: '不对，你理解错了，重新分析一下' }
+  const d2 = r.route({ model: 'm', messages: [u1, a1, u2] }, { forceAuto: true, sessionId: 'retry-1' })
+  assert.equal(d2.effort, 'high')
+  assert.equal(d2.reason, 'user_retry_escalate')
+  assert.equal(r.snapshot().stats.escalations, 1)
+
+  const d3 = r.route(
+    { model: 'm', messages: [u1, a1, u2, { role: 'assistant', content: '重新分析如下' }, { role: 'user', content: '还是不行' }] },
+    { forceAuto: true, sessionId: 'retry-1' },
+  )
+  assert.equal(d3.effort, 'high')
+  assert.equal(d3.reason, 'session_first_turn_lock')
+  assert.equal(r.snapshot().stats.escalations, 1)
+
+  // Pasted code containing "still broken" must NOT escalate!
+  const rCode = R()
+  const cu1 = { role: 'user', content: 'hi' }
+  assert.equal(rCode.route({ model: 'm', messages: [cu1] }, { forceAuto: true, sessionId: 'retry-code' }).effort, 'none')
+  const cd2 = rCode.route(
+    { model: 'm', messages: [cu1, { role: 'assistant', content: 'ok' }, { role: 'user', content: '看这段代码：\n```\nstill broken\n```' }] },
+    { forceAuto: true, sessionId: 'retry-code' },
+  )
+  assert.equal(cd2.effort, 'none')
+  assert.equal(cd2.reason, 'session_first_turn_lock')
+
+  // Large isolated KV context must NOT break cache on short correction phrase
+  const rBig = R()
+  const bigSys = { role: 'system', content: 'S'.repeat(120000) }
+  assert.equal(rBig.route({ model: 'm', messages: [bigSys, { role: 'user', content: '好的' }] }, { forceAuto: true, sessionId: 'retry-big' }).effort, 'low')
+  const bd2 = rBig.route(
+    { model: 'm', messages: [bigSys, { role: 'user', content: '好的' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: '不对，重新分析' }] },
+    { forceAuto: true, sessionId: 'retry-big' },
+  )
+  assert.equal(bd2.effort, 'low')
+  assert.equal(bd2.reason, 'kv_cache_sticky')
+})
+
+test('[v3.2.0 #5] zero-copy streaming usage side-channel telemetry & empirical cross-effort cache sharing', async () => {
+  // Unit test multi-provider usage extraction & empiricallyShared threshold
+  const r = R()
+  r.recordOutcome({ provider: 'openai', model: 'gpt-5', effort: 'none', usage: { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 800 }, completion_tokens: 100, completion_tokens_details: { reasoning_tokens: 0 } } })
+  r.recordOutcome({ provider: 'ds', model: 'v4', effort: 'low', usage: { prompt_tokens: 2000, prompt_cache_hit_tokens: 1600 } })
+  r.recordOutcome({ provider: 'ant', model: 'claude', effort: 'low', usage: { input_tokens: 200, cache_read_input_tokens: 1800, cache_creation_input_tokens: 0, output_tokens: 50 } })
+  r.recordOutcome({ provider: 'gem', model: 'g3', effort: 'low', usage: { promptTokenCount: 1000, cachedContentTokenCount: 500, candidatesTokenCount: 20, thoughtsTokenCount: 10 } })
+  r.recordOutcome({ provider: 'dsh', model: 'pi', effort: 'none', usage: { input: 200, cacheRead: 800, cacheWrite: 0, output: 10 } })
+
+  // Cross-effort sharing threshold: >=2 cross-effort samples with inputTokens>=2048 and avgHitRate>=0.6
+  r.recordOutcome({ provider: 'shared', model: 'm1', effort: 'high', prevEffort: 'low', usage: { inputTokens: 3000, cachedTokens: 2400 } })
+  assert.equal(r.snapshot().telemetry.byModel['shared/m1'].empiricallyShared, false, 'Only 1 cross sample must NOT mark empiricallyShared!')
+  r.recordOutcome({ provider: 'shared', model: 'm1', effort: 'high', prevEffort: 'low', usage: { inputTokens: 3000, cachedTokens: 2100 } })
+  assert.equal(r.snapshot().telemetry.byModel['shared/m1'].empiricallyShared, true)
+  assert.equal(r.snapshot().telemetry.estimatedSavedReasoningTokens, 2400 + 2080 + 2080 + 2080 + 2400)
+  assert.ok(r.snapshot().telemetry.observedCacheHitRate > 0.6)
+
+  // Low-hit or tiny-token cross-effort samples must stay empiricallyShared=false
+  r.recordOutcome({ provider: 'iso', model: 'm2', effort: 'high', prevEffort: 'low', usage: { inputTokens: 3000, cachedTokens: 0 } })
+  r.recordOutcome({ provider: 'iso', model: 'm2', effort: 'high', prevEffort: 'low', usage: { inputTokens: 3000, cachedTokens: 0 } })
+  assert.equal(r.snapshot().telemetry.byModel['iso/m2'].empiricallyShared, false)
+
+  // Zero-copy streaming wrapper preserves exact chunk object references AND propagates stream errors
+  const adapters = new Map()
+  const chunk1 = Object.freeze({ type: 'text-delta', text: 'hello' })
+  const chunk2 = Object.freeze({ type: 'finish', usage: { input: 400, cacheRead: 1600, output: 30, reasoning: 0 } })
+  let shouldThrow = false
+  const boom = new Error('UPSTREAM_STREAM_BOOM')
+  const adapter = {
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: model, reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] } }
+    },
+    async prepareCall(provider, model) {
+      return {
+        model: await this.resolveModel(provider, model),
+        stream: async function* () {
+          yield chunk1
+          if (shouldThrow) throw boom
+          yield chunk2
+        },
+      }
+    },
+  }
+  adapters.set('wb', { adapter })
+  const llm = { adapters, registerAdapter: () => () => {} }
+  const dispose = registerAutoEffortProviders({ llm }, { configDir: null })
+  await dispose.sweep()
+  const prep = await adapter.prepareCall('wb', 'ds')
+
+  const received = []
+  for await (const c of prep.stream({ provider: 'wb', model: 'ds', reasoningEffort: 'auto', sessionId: 'tel-1', messages: [{ role: 'user', content: 'hi' }] })) {
+    received.push(c)
+  }
+  assert.equal(received[0], chunk1, 'Chunk 1 must be exact original object reference (zero copy)!')
+  assert.equal(received[1], chunk2, 'Chunk 2 must be exact original object reference (zero copy)!')
+  const snap = dispose.router.snapshot()
+  assert.equal(snap.telemetry.totalSamples, 1)
+  assert.equal(snap.telemetry.totalCachedTokens, 1600)
+  assert.equal(snap.telemetry.observedCacheHitRate, 0.8)
+
+  shouldThrow = true
+  let caught = null
+  try {
+    for await (const _ of prep.stream({ provider: 'wb', model: 'ds', reasoningEffort: 'auto', sessionId: 'tel-2', messages: [{ role: 'user', content: 'hi' }] })) {}
+  } catch (e) {
+    caught = e
+  }
+  assert.equal(caught, boom, 'Stream errors must pass through untouched!')
+  assert.equal(dispose.router.snapshot().telemetry.totalSamples, 1, 'Aborted/errored stream must NOT record outcome!')
+  dispose()
+})
+
+test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinking/api, config persistence & dsh/client.js sync slot contract', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-v320-api-'))
+  try {
+    const effects = []
+    let registeredCmd = null
+    let registeredRoute = null
+    let routeDisposed = false
+    const adapters = new Map()
+    adapters.set('wb', {
+      adapter: {
+        async resolveModel(p, m) {
+          return { provider: p, id: m, name: m, reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] } }
+        },
+        async prepareCall(p, m) {
+          return { model: await this.resolveModel(p, m), stream: async function* () { yield { type: 'finish' } } }
+        },
+      },
+    })
+
+    const mockCtx = {
+      llm: { adapters, registerAdapter: () => () => {} },
+      webServer: {
+        register(spec) {
+          registeredRoute = spec
+          return () => {
+            routeDisposed = true
+          }
+        },
+      },
+      get(serviceName) {
+        if (serviceName === 'commands') {
+          return {
+            register(def) {
+              registeredCmd = def
+              return () => {}
+            },
+          }
+        }
+        return undefined
+      },
+      effect(fn) {
+        const clean = fn()
+        if (typeof clean === 'function') effects.push(clean)
+        return clean
+      },
+      inject(services, cb) {
+        const clean = cb(mockCtx)
+        if (typeof clean === 'function') effects.push(clean)
+      },
+    }
+
+    applyDshPlugin(mockCtx, { configDir: tmpDir })
+    assert.equal(registeredCmd, null, 'v3.2.0 rework removed manual /thinking slash command')
+    assert.ok(registeredRoute && registeredRoute.path === '/dsh-auto-thinking/api' && registeredRoute.kind === 'exact')
+
+    // Helper to invoke registered route handler
+    const callRoute = async (method, headers, bodyStr = '', remoteAddress = '127.0.0.1') => {
+      const req = Readable.from(bodyStr ? [Buffer.from(bodyStr, 'utf8')] : [])
+      req.method = method
+      req.headers = headers
+      req.socket = remoteAddress === undefined ? undefined : { remoteAddress }
+      let statusCode = 0
+      let resBody = ''
+      const res = {
+        writeHead(code) {
+          statusCode = code
+          return res
+        },
+        end(chunk) {
+          if (chunk) resBody += String(chunk)
+        },
+      }
+      await registeredRoute.handler(req, res)
+      return { status: statusCode, json: resBody ? JSON.parse(resBody) : null }
+    }
+
+    // Security fence: non-loopback Host -> 403
+    assert.equal((await callRoute('GET', { host: 'evil.example:3000' })).status, 403)
+    // Spoofed Host from LAN remoteAddress -> 403
+    assert.equal((await callRoute('GET', { host: '127.0.0.1:3000' }, '', '192.168.1.22')).status, 403)
+    // Cross-site fetch -> 403
+    assert.equal((await callRoute('GET', { host: '127.0.0.1:3000', 'sec-fetch-site': 'cross-site' })).status, 403)
+    // Cross-origin Origin -> 403
+    assert.equal((await callRoute('GET', { host: '127.0.0.1:3000', origin: 'https://evil.example' })).status, 403)
+    // Valid loopback GET -> 200
+    const g = await callRoute('GET', { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' })
+    assert.equal(g.status, 200)
+    assert.equal(g.json.version, '3.2.0')
+    assert.equal(g.json.config.preset, 'balanced')
+
+    // IPv6 loopback GET -> 200
+    assert.equal((await callRoute('GET', { host: '[::1]:3000' }, '', '::1')).status, 200)
+
+    // Payload > 16KB -> 413
+    const huge = JSON.stringify({ preset: 'deep', pad: 'x'.repeat(17 * 1024) })
+    assert.equal((await callRoute('POST', { host: '127.0.0.1:3000' }, huge)).status, 413)
+
+    // Whitelisted config update + clearSessions -> 200 & persisted
+    const p = await callRoute(
+      'POST',
+      { host: 'localhost:3000', origin: 'http://localhost:3000' },
+      JSON.stringify({ preset: 'deep', lockAfterFirstTurn: false, auditLog: true, ignoredSecret: 'nope', action: 'clearSessions' }),
+    )
+    assert.equal(p.status, 200)
+    assert.equal(p.json.cleared, true)
+    assert.equal(p.json.config.preset, 'deep')
+    assert.equal(p.json.config.lockAfterFirstTurn, false)
+    assert.equal(p.json.config.auditLog, true)
+    const persisted = JSON.parse(fs.readFileSync(path.join(tmpDir, 'adaptive-effort.json'), 'utf8'))
+    assert.equal(persisted.preset, 'deep')
+    assert.equal(persisted.lockAfterFirstTurn, false)
+    assert.equal(persisted.auditLog, true)
+    assert.equal('ignoredSecret' in persisted, false)
+
+    // Dispose cleans up route
+    for (const fn of effects) fn()
+    assert.equal(routeDisposed, true)
+
+    // Verify dsh/client.js registers both real official slots synchronously (no settings.plugin.item)
+    const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dsh', 'client.js'), 'utf8')
+    const runClient = async (fetchStatus) => {
+      let loadedMod = null
+      const registeredSlots = []
+      const cleanups = []
+      const prevWindow = globalThis.window
+      const prevFetch = globalThis.fetch
+      globalThis.window = { __ModuleLoader__: { load: (def) => { loadedMod = def } } }
+      globalThis.fetch = async () => ({ status: fetchStatus, ok: fetchStatus === 200, json: async () => ({}) })
+      try {
+        new Function(clientCode)()
+        assert.equal(loadedMod.id, 'dsh-auto-thinking')
+        const exports = loadedMod.factory(() => ({
+          createElement: () => null,
+          useState: (v) => [v, () => {}],
+          useEffect: () => {},
+          useCallback: (fn) => fn,
+          useMemo: (fn) => fn(),
+          useRef: (v) => ({ current: v }),
+        }))
+        exports.apply({
+          effect: (fn) => { const c = fn(); if (typeof c === 'function') cleanups.push(c) },
+          inject: (svcs, cb) => {
+            if (svcs.includes('slots')) {
+              cb({
+                slots: {
+                  inject: (_name, genFn) => {
+                    for (const _item of genFn()) {}
+                  },
+                  register: (meta, Comp) => registeredSlots.push({ meta, Comp }),
+                },
+              })
+            }
+          },
+        })
+        await new Promise((r) => setTimeout(r, 15))
+        return {
+          slots: registeredSlots.map((s) => `${s.meta.name}:${s.meta.key || s.meta.id}`).sort(),
+          rendered: registeredSlots.map((s) => s.Comp({ sessionId: 's1' })),
+        }
+      } finally {
+        for (const fn of cleanups) fn()
+        globalThis.window = prevWindow
+        globalThis.fetch = prevFetch
+      }
+    }
+    const okRes = await runClient(200)
+    assert.deepEqual(okRes.slots, ['conversation.input.right:dsh-auto-thinking-quick', 'plugins.bundle.config:dsh-auto-thinking'])
+    const denied401 = await runClient(401)
+    assert.deepEqual(denied401.slots, ['conversation.input.right:dsh-auto-thinking-quick', 'plugins.bundle.config:dsh-auto-thinking'])
+    const denied403 = await runClient(403)
+    assert.deepEqual(denied403.rendered, [null, null])
+    const denied404 = await runClient(404)
+    assert.deepEqual(denied404.rendered, [null, null])
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
 

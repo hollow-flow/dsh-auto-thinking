@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bin/kv-router-reset.mjs v3.1.1 — Safe pre/post-uninstall cleanup helper for DSH `reasoningEffort: auto`
+// bin/kv-router-reset.mjs v3.2.0 — Safe pre/post-uninstall cleanup helper for DSH `reasoningEffort: auto`
 //
 // Scope: scans `<dshDir>/profiles/*/cordis.patch.yml` for `reasoningEffort: auto` entries, backs up
 // each modified file first, and removes those lines so profiles return to DSH `Default`.
@@ -84,7 +84,7 @@ export function isDirectEntry(argv1 = process.argv[1], metaUrl = import.meta.url
 if (isDirectEntry()) {
   const opts = parseCliArgs(process.argv.slice(2))
   if (opts.help) {
-    console.log(`kv-router-reset v3.1.1 — Reset persisted DSH "reasoningEffort: auto" selections before/after uninstalling
+    console.log(`kv-router-reset v3.2.0 — Reset persisted DSH "reasoningEffort: auto" selections before/after uninstalling
 
 Usage:
   node bin/kv-router-reset.mjs --dry-run   Preview matching profiles without modifying files (default)
@@ -92,7 +92,7 @@ Usage:
   node bin/kv-router-reset.mjs --dsh-dir <dir> [--apply]
 
 Note:
-  Existing DSH chat sessions that previously used Auto (KV-Aware) can also be switched back to
+  Existing DSH chat sessions that previously used Auto can also be switched back to
   "Default" or any concrete level (Off/Low/High/Max) directly in the DSH composer dropdown.
 `)
     process.exit(0)

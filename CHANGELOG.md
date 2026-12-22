@@ -2,6 +2,31 @@
 
 All notable changes to `dsh-auto-thinking` are documented here.
 
+## [3.2.0] - 2026-12-23
+
+Flagship intelligence, UX, and observability upgrade with zero runtime dependencies, preserving all `v3.1.1` safety red lines (no `llm.registerAdapter` hook, no silent `sibling` fallback, audit log default OFF + 5 MB rotation).
+
+### Added & Changed
+- **Pure `Auto` label + cross-model stale `'auto'` crash guard (`dsh/index.js`)**:
+  - Default dropdown label changed from `'Auto (KV-Aware)'` to clean **`'Auto'`** (customizable via optional `config.autoLabel`).
+  - `kvInPlacePrepareCall` now wraps `call.stream` on 0/1-effort models so only stale `reasoningEffort: 'auto'` is sanitized to that model's non-`auto` `defaultEffort` (or deleted), while non-`auto` requests pass through verbatim (`===`, zero clone) — preventing `UNSUPPORTED_REASONING_EFFORT` when switching models inside an existing session.
+- **Routing engine upgrades (`src/adaptive-effort.mjs`)**:
+  - **Three-tier presets (`preset`)**: `'balanced'` (default), `'fast'` (`shortCodingEffort: 'none'`, `deepEffort: 'medium'`), `'deep'` (`shortSimpleEffort: 'none'`, `shortCodingEffort: 'medium'`, `deepEffort: 'high'`); explicit config fields always override preset defaults.
+  - **Large-context Turn 1 deep breakout (`kv_long_init_deep`)**: Complex Turn 1 prompts (`score >= 3`) on large isolated-KV contexts route directly to `deepEffort` and lock there; simple Turn 1 prompts keep the safe `low` floor (`kv_long_init_low`).
+  - **Human correction self-healing (`user_retry_escalate`)**: Short (`<= 160` char), unquoted, non-code, non-log follow-ups expressing retry/correction feedback (`不对`, `还是报错`, `still broken`, `didn't work`, `wrong answer`, etc.) inside non-large-isolated sessions locked at `none`/`low` automatically escalate once to `deepEffort` (bounded by `maxEscalationsPerSession`) and lock at the new tier.
+  - **Zero-copy streaming usage side-channel & empirical KV learning (`src/adaptive-effort.mjs`, `dsh/index.js`)**: Wraps auto-routed async streams in both `inplace` and `sibling` modes without copying or modifying chunks (`yield chunk`), accurately handles DSH `TokenUsage` where `inputTokens` excludes `cacheReadTokens`/`cacheWriteTokens` (including `inputTokens: 0` full-hit chunks) alongside OpenAI, DeepSeek, Anthropic, and Gemini shapes via `recordOutcome(...)`, exposes `telemetry` in `snapshot()`, and sets `empiricallyShared: true` when `>= 2` cross-effort samples (`inputTokens >= 2048`) average `>= 0.6` hit rate.
+- **Composer quick pill, popover & native customizable shortcuts (`dsh/client.js`, `assets/icon.svg`)**:
+  - Removed the manual `/thinking` slash command and invalid `settings.plugin.item` slot; synchronously mounts into `conversation.input.right` (`order: 50`, immediately left of the model selector) and `plugins.bundle.config` (`key: 'dsh-auto-thinking'`) driven by a shared lightweight store.
+  - Popover supports one-click `fast`/`balanced`/`deep` presets (single keys `1`/`2`/`3`), one-click per-session `Auto` toggle via optional `modelDirectories` (hidden on subagent/unsupported models), turn-1 lock toggle, clear session locks (`R`), `Esc`/outside-click close, and 1-line live telemetry.
+  - Registers two native DSH shortcut commands editable in **Settings → Shortcuts**: `auto-thinking.cycle-preset` (`Ctrl+Shift+E` / `⌘⇧E` desktop, `Ctrl+Alt+E` / `⌘⌥E` web Win/macOS) and `auto-thinking.toggle-panel` (`Ctrl+Shift+Y` / `⌘⇧Y` desktop Win/macOS, `Ctrl+Alt+Y` / `⌘⌥Y` web Win/macOS; `desktop:linux` and `web:linux` omitted to pass DSH `bindingIssue` / `isWebBindingAllowed` validation).
+  - Pre-checks active-profile defaults via `shortcuts.describeBinding` and cleans up via `scope.effect`; silently hides all UI (`return null`) when `/dsh-auto-thinking/api` returns 401/403/404 or fails.
+- **Loopback-socket + DSH auth fence & same-ms hot reload (`dsh/index.js`, `src/adaptive-effort.mjs`)**:
+  - `/dsh-auto-thinking/api` checks `connection.requestRejection(req)` (401/403) when exposed and enforces `req.socket.remoteAddress` loopback IP verification (blocking spoofed `Host: 127.0.0.1` over `--host 0.0.0.0`) alongside `Host`, `sec-fetch-site`, `Origin`, and 16 KB POST limits.
+  - Added `router.reloadConfig()` invoked by `updateAdaptiveConfigFile` after atomic writes so same-byte-size, same-millisecond switches (`fast` ↔ `deep`) never hit stale `statSync` cache.
+  - Added `assets/icon.svg` and updated `package.json` (`icon`, `exports["./client"]`, `dsh.client`, `files: ["assets", ...]`).
+- **Version bumps & docs**: Updated `bin/kv-router-reset.mjs`, `src/standalone-proxy.mjs`, `src/provider-adapters.mjs`, `src/adaptive-effort.example.json`, `README.md`, `README.zh-CN.md`, `skills/dsh-auto-thinking/SKILL.md`, and `docs/FOR_AGENT_INSTALL.md`.
+- **Test coverage**: **235/235** offline tests + **635** fuzz invariants (`156 + 28 + 51`).
+
 ## [3.1.1] - 2026-12-18
 
 Independent audit hardening release addressing every finding from `review_v31.md`: reduced DSH runtime intrusion, honest technical disclosure, `gpt-5-pro` legality guard, audit log default-off + 5 MB rotation, real 3-phase disable/uninstall-residue/re-enable verification archived in `docs/evidence/`, and `kv-router-reset` cleanup utility.

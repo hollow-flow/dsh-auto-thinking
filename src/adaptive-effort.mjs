@@ -1,6 +1,7 @@
-// adaptive-effort.mjs v3.1.1 — Universal KV-Cache-Aware Adaptive Effort Router
+// adaptive-effort.mjs v3.2.0 — Universal KV-Cache-Aware Adaptive Effort Router
 // Supports OpenAI (GPT-5/o3/o4-mini), Anthropic (Claude), Google (Gemini), DeepSeek, Kimi, Qwen, GLM,
-// OpenRouter, and native DSH Cordis plugins with strict auto opt-in and lock-after-first-turn KV safety.
+// OpenRouter, and native DSH Cordis plugins with strict auto opt-in, lock-after-first-turn KV safety,
+// presets, large-context complex turn-1 breakout, user correction escalation, and live usage telemetry.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -16,9 +17,37 @@ import {
 } from './phase-router.mjs'
 
 const KEY_VERSION = 'v3.1'
+const ROUTER_VERSION = 'v3.2.0'
+const MAX_TELEMETRY_MODELS = 100
+const STATIC_HIGH_EST_REASONING_TOKENS = 2400
+
+export const PRESETS = Object.freeze({
+  balanced: Object.freeze({}),
+  fast: Object.freeze({
+    shortCodingEffort: 'none',
+    deepEffort: 'medium',
+  }),
+  deep: Object.freeze({
+    shortSimpleEffort: 'none',
+    shortCodingEffort: 'medium',
+    deepEffort: 'high',
+  }),
+})
+
+const ESTIMATED_REASONING_BUDGET = Object.freeze({
+  none: 0,
+  off: 0,
+  minimal: 120,
+  low: 320,
+  medium: 1000,
+  high: STATIC_HIGH_EST_REASONING_TOKENS,
+  xhigh: 3600,
+  max: 4000,
+})
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
+  preset: 'balanced',
   models: ['*'],
   strictAutoMode: true,
   lockAfterFirstTurn: true,
@@ -60,6 +89,8 @@ const PHRASE_TAG_HIGH = /深度思考|仔细思考|认真分析|深度分析|详
 const PHRASE_TAG_NONE = /关闭思考|不要思考|别想太多直接答/i
 const LOG_LINE_PREFIX_RE = /^(?:\[?(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\]?|\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2})/i
 const QUOTED_LINE_RE = /^[\s>"'“「『`]/
+const USER_RETRY_RE =
+  /(?:不对|错了|还是报错|还是不行|没解决|没有解决|重新分析|再仔细看|你理解错了|still\s+broken|didn['’]t\s+work|does\s+not\s+work|still\s+fails|wrong\s+answer)/i
 
 // Strip harness-injected system reminder / skill / context blocks before intent scoring
 const INJECTED_BLOCKS_RE =
@@ -294,6 +325,160 @@ export function detectExplicitUserTag(userText, cfg) {
   return null
 }
 
+/**
+ * Detect explicit human correction / retry frustration on short unquoted non-log user messages (<= 160 chars).
+ * Ignores fenced code blocks, inline code, blockquotes, log lines, and quoted substrings to prevent false triggers.
+ */
+export function detectUserRetryFeedback(userText) {
+  if (!userText || typeof userText !== 'string') return false
+  const trimmed = userText.trim()
+  if (!trimmed || trimmed.length > 160) return false
+  const cleaned = stripCodeAndQuotesForTagScan(trimmed)
+  const safeLines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((line) => !QUOTED_LINE_RE.test(line) && !LOG_LINE_PREFIX_RE.test(line))
+    .map((line) => stripQuotedSubstrings(line))
+  if (safeLines.length === 0) return false
+  const safeText = safeLines.join('\n').trim()
+  if (!safeText || safeText.length > 160) return false
+  return USER_RETRY_RE.test(safeText)
+}
+
+function stripUndefinedFields(obj) {
+  const out = {}
+  if (!obj || typeof obj !== 'object') return out
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
+function resolvePresetConfig(rawMerged) {
+  const clean = stripUndefinedFields(rawMerged)
+  const rawPreset = typeof clean.preset === 'string' ? clean.preset.trim().toLowerCase() : 'balanced'
+  const presetName = Object.hasOwn(PRESETS, rawPreset) ? rawPreset : 'balanced'
+  return {
+    ...DEFAULTS,
+    ...PRESETS[presetName],
+    ...clean,
+    preset: presetName,
+  }
+}
+
+function parseUsageOutcome(usage) {
+  if (!usage || typeof usage !== 'object') return null
+  const u = usage.usage || usage.usageMetadata || usage.response?.usage || usage
+  if (!u || typeof u !== 'object') return null
+
+  let inputTokens = 0
+  let cachedTokens = 0
+  let outputTokens = 0
+  let reasoningTokens = 0
+
+  // 1. Anthropic Messages API: input_tokens excludes cache_read/cache_creation
+  if (
+    typeof u.input_tokens === 'number' &&
+    typeof u.prompt_tokens !== 'number' &&
+    (typeof u.cache_read_input_tokens === 'number' || typeof u.cache_creation_input_tokens === 'number')
+  ) {
+    const baseIn = Number(u.input_tokens || 0)
+    const cacheRead = Number(u.cache_read_input_tokens || 0)
+    const cacheCreate = Number(u.cache_creation_input_tokens || 0)
+    inputTokens = baseIn + cacheRead + cacheCreate
+    cachedTokens = cacheRead
+    outputTokens = Number(u.output_tokens ?? u.outputTokens ?? u.output ?? 0)
+    reasoningTokens = Number(u.output_tokens_details?.reasoning_tokens ?? u.reasoningTokens ?? u.reasoning ?? 0)
+  }
+  // 2. Google Gemini usageMetadata
+  else if (typeof u.promptTokenCount === 'number') {
+    inputTokens = Number(u.promptTokenCount || 0)
+    cachedTokens = Number(u.cachedContentTokenCount || 0)
+    outputTokens = Number(u.candidatesTokenCount ?? 0)
+    reasoningTokens = Number(u.thoughtsTokenCount ?? 0)
+  }
+  // 3. Normalized camelCase (DSH TokenUsage / generic telemetry)
+  // Real DSH TokenUsage defines `inputTokens` as uncached input ONLY when `cacheReadTokens`/`cacheWriteTokens` are present.
+  else if (
+    typeof u.inputTokens === 'number' ||
+    typeof u.promptTokens === 'number' ||
+    (typeof u.prompt_tokens !== 'number' && (typeof u.cacheReadTokens === 'number' || typeof u.cacheWriteTokens === 'number'))
+  ) {
+    const hasDshCacheSplit =
+      typeof u.prompt_tokens !== 'number' && (typeof u.cacheReadTokens === 'number' || typeof u.cacheWriteTokens === 'number')
+    if (hasDshCacheSplit) {
+      const cacheRead = Math.max(0, Number(u.cacheReadTokens || 0))
+      const cacheWrite = Math.max(0, Number(u.cacheWriteTokens || 0))
+      inputTokens = Number(u.inputTokens ?? u.promptTokens ?? 0) + cacheRead + cacheWrite
+      cachedTokens = cacheRead
+    } else {
+      inputTokens = Number(u.inputTokens ?? u.promptTokens ?? 0)
+      cachedTokens = Math.max(
+        Number(u.cachedTokens ?? 0),
+        Number(u.cacheRead ?? 0),
+        Number(u.prompt_tokens_details?.cached_tokens ?? 0),
+        Number(u.input_tokens_details?.cached_tokens ?? 0),
+        Number(u.prompt_cache_hit_tokens ?? 0),
+        Number(u.cache_read_input_tokens ?? 0),
+      )
+    }
+    outputTokens = Number(u.outputTokens ?? u.completionTokens ?? u.output_tokens ?? u.completion_tokens ?? 0)
+    reasoningTokens = Number(
+      u.reasoningTokens ??
+        u.completion_tokens_details?.reasoning_tokens ??
+        u.output_tokens_details?.reasoning_tokens ??
+        u.reasoning ??
+        0,
+    )
+  }
+  // 4. DSH pi-ai usage shape ({ input, output, cacheRead, cacheWrite, reasoning })
+  else if (typeof u.input === 'number' && typeof u.prompt_tokens !== 'number' && typeof u.input_tokens !== 'number') {
+    const cacheRead = Math.max(Number(u.cacheRead ?? 0), Number(u.cachedTokens ?? 0), Number(u.cache_read_input_tokens ?? 0))
+    const cacheWrite = Math.max(Number(u.cacheWrite ?? 0), Number(u.cache_creation_input_tokens ?? 0))
+    inputTokens = Number(u.input || 0) + cacheRead + cacheWrite
+    cachedTokens = cacheRead
+    outputTokens = Number(u.output ?? u.outputTokens ?? 0)
+    reasoningTokens = Number(u.reasoning ?? u.reasoningTokens ?? 0)
+  }
+  // 5. OpenAI Chat / DeepSeek / OpenAI Responses / Hybrid relays
+  else if (typeof u.prompt_tokens === 'number' || typeof u.input_tokens === 'number') {
+    inputTokens = Number(u.prompt_tokens ?? u.input_tokens ?? 0)
+    cachedTokens = Math.max(
+      Number(u.prompt_tokens_details?.cached_tokens ?? 0),
+      Number(u.input_tokens_details?.cached_tokens ?? 0),
+      Number(u.prompt_cache_hit_tokens ?? 0),
+      Number(u.cache_read_input_tokens ?? 0),
+      Number(u.cacheRead ?? 0),
+      Number(u.cached_tokens ?? 0),
+    )
+    outputTokens = Number(u.completion_tokens ?? u.output_tokens ?? u.output ?? 0)
+    reasoningTokens = Number(
+      u.completion_tokens_details?.reasoning_tokens ??
+        u.output_tokens_details?.reasoning_tokens ??
+        u.reasoning_tokens ??
+        u.reasoningTokens ??
+        u.reasoning ??
+        0,
+    )
+  } else {
+    return null
+  }
+
+  const safeInput = Math.max(0, Number.isFinite(inputTokens) ? inputTokens : 0)
+  const safeCached = Math.max(0, Math.min(safeInput, Number.isFinite(cachedTokens) ? cachedTokens : 0))
+  const safeOutput = Math.max(0, Number.isFinite(outputTokens) ? outputTokens : 0)
+  const safeReasoning = Math.max(0, Number.isFinite(reasoningTokens) ? reasoningTokens : 0)
+
+  return {
+    inputTokens: safeInput,
+    cachedTokens: safeCached,
+    outputTokens: safeOutput,
+    reasoningTokens: safeReasoning,
+    hitRate: safeInput > 0 ? Number((safeCached / safeInput).toFixed(4)) : 0,
+  }
+}
+
 function normalizeForKey(text, maxLen) {
   return stripInjectedBlocks(text)
     .replace(/第\s*\d+\s*\/\s*\d+\s*轮/g, '第X/Y轮')
@@ -500,12 +685,26 @@ export function classifyShortPrompt(text, cfg) {
  */
 export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
   const cfgPath = baseDir ? path.join(baseDir, 'adaptive-effort.json') : null
-  let cfg = { ...DEFAULTS, ...(inlineOverrides || {}) }
-  let cfgMtime = 0
+  const cleanInline = stripUndefinedFields(inlineOverrides || {})
+  let rawCfg = { ...cleanInline }
+  let cfg = resolvePresetConfig(rawCfg)
+  let cfgMtime = -1
+  let cfgSize = -1
+  let cfgIno = -1
 
   const sessions = new Map()
+  const telemetryByModel = new Map()
+  const telemetryTotals = {
+    totalSamples: 0,
+    totalInputTokens: 0,
+    totalCachedTokens: 0,
+    totalOutputTokens: 0,
+    totalReasoningTokens: 0,
+    estimatedSavedReasoningTokens: 0,
+    estimatedSavedReasoningNote: `Heuristic estimate vs static high (${STATIC_HIGH_EST_REASONING_TOKENS} reasoning tokens/turn)`,
+  }
   const stats = {
-    version: 'v3.1.1',
+    version: ROUTER_VERSION,
     startedAt: new Date().toISOString(),
     total: 0,
     changed: 0,
@@ -521,21 +720,32 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     if (!cfgPath) return cfg
     try {
       const st = fs.statSync(cfgPath)
-      if (st.mtimeMs === cfgMtime) return cfg
+      if (st.mtimeMs === cfgMtime && st.size === cfgSize && st.ino === cfgIno) return cfg
       const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
-      cfg = { ...DEFAULTS, ...parsed, ...(inlineOverrides || {}) }
+      rawCfg = { ...stripUndefinedFields(parsed), ...cleanInline }
+      cfg = resolvePresetConfig(rawCfg)
       cfgMtime = st.mtimeMs
+      cfgSize = st.size
+      cfgIno = st.ino
     } catch {
-      cfg = { ...DEFAULTS, ...(inlineOverrides || {}) }
+      rawCfg = { ...cleanInline }
+      cfg = resolvePresetConfig(rawCfg)
+      cfgMtime = -1
+      cfgSize = -1
+      cfgIno = -1
     }
     return cfg
   }
 
-  function resolveEffectiveConfig(baseCfg, provider, cleanModel, ctxOpts) {
-    const profiles = baseCfg.providerProfiles && typeof baseCfg.providerProfiles === 'object' ? baseCfg.providerProfiles : {}
+  function resolveEffectiveConfig(_baseCfg, provider, cleanModel, ctxOpts) {
+    const profiles = _baseCfg.providerProfiles && typeof _baseCfg.providerProfiles === 'object' ? _baseCfg.providerProfiles : {}
     const prof = (provider && profiles[provider]) || profiles[cleanModel] || null
-    if (!prof && !ctxOpts?.configOverrides) return baseCfg
-    return { ...baseCfg, ...(prof || {}), ...(ctxOpts?.configOverrides || {}) }
+    if (!prof && !ctxOpts?.configOverrides) return _baseCfg
+    return resolvePresetConfig({
+      ...rawCfg,
+      ...stripUndefinedFields(prof || {}),
+      ...stripUndefinedFields(ctxOpts?.configOverrides || {}),
+    })
   }
 
   function touchSession(key, next) {
@@ -566,7 +776,11 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     if (decision.changed) stats.changed++
     if (decision.reason.includes('kv_') || decision.reason === 'session_first_turn_lock') stats.cacheProtected++
     if (decision.reason.includes('tool_chain')) stats.toolChainLocked++
-    if (decision.reason === 'tool_chain_error_escalate' || decision.reason === 'deferred_tool_error_escalate') {
+    if (
+      decision.reason === 'tool_chain_error_escalate' ||
+      decision.reason === 'deferred_tool_error_escalate' ||
+      decision.reason === 'user_retry_escalate'
+    ) {
       stats.escalations++
     }
     if (decision.reason === 'phase_conservative_downshift') stats.downshifts++
@@ -586,6 +800,104 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       phaseDecision: decision.phaseDecision || null,
     })
     if (stats.recent.length > 80) stats.recent.shift()
+  }
+
+  function recordOutcome({ provider = '', model = '', sessionKey = null, effort = null, prevEffort = null, estTokens = 0, usage = null } = {}) {
+    const parsed = parseUsageOutcome(usage)
+    if (!parsed) return null
+
+    telemetryTotals.totalSamples++
+    telemetryTotals.totalInputTokens += parsed.inputTokens
+    telemetryTotals.totalCachedTokens += parsed.cachedTokens
+    telemetryTotals.totalOutputTokens += parsed.outputTokens
+    telemetryTotals.totalReasoningTokens += parsed.reasoningTokens
+
+    const normEffort = normalizeEffort(effort)
+    const budget = normEffort && Object.hasOwn(ESTIMATED_REASONING_BUDGET, normEffort) ? ESTIMATED_REASONING_BUDGET[normEffort] : null
+    if (budget !== null && budget < STATIC_HIGH_EST_REASONING_TOKENS) {
+      telemetryTotals.estimatedSavedReasoningTokens += STATIC_HIGH_EST_REASONING_TOKENS - budget
+    }
+
+    const pmKey = `${provider || 'unknown'}/${model || 'unknown'}`
+    let pm = telemetryByModel.get(pmKey)
+    if (!pm) {
+      pm = {
+        provider: provider || 'unknown',
+        model: model || 'unknown',
+        samples: 0,
+        totalInputTokens: 0,
+        totalCachedTokens: 0,
+        totalOutputTokens: 0,
+        totalReasoningTokens: 0,
+        sameEffort: { samples: 0, inputTokens: 0, cachedTokens: 0, avgHitRate: 0 },
+        crossEffort: { samples: 0, inputTokens: 0, cachedTokens: 0, avgHitRate: 0 },
+        crossQualified: { samples: 0, inputTokens: 0, cachedTokens: 0, avgHitRate: 0 },
+        empiricallyShared: false,
+      }
+      telemetryByModel.set(pmKey, pm)
+      while (telemetryByModel.size > MAX_TELEMETRY_MODELS) {
+        telemetryByModel.delete(telemetryByModel.keys().next().value)
+      }
+    } else {
+      // Refresh LRU insertion order
+      telemetryByModel.delete(pmKey)
+      telemetryByModel.set(pmKey, pm)
+    }
+
+    pm.samples++
+    pm.totalInputTokens += parsed.inputTokens
+    pm.totalCachedTokens += parsed.cachedTokens
+    pm.totalOutputTokens += parsed.outputTokens
+    pm.totalReasoningTokens += parsed.reasoningTokens
+
+    const normPrev = prevEffort !== undefined && prevEffort !== null && prevEffort !== '' ? normalizeEffort(prevEffort) : null
+    if (normPrev && normEffort) {
+      const bucket = normPrev === normEffort ? pm.sameEffort : pm.crossEffort
+      bucket.samples++
+      bucket.inputTokens += parsed.inputTokens
+      bucket.cachedTokens += parsed.cachedTokens
+      bucket.avgHitRate = bucket.inputTokens > 0 ? Number((bucket.cachedTokens / bucket.inputTokens).toFixed(4)) : 0
+
+      if (normPrev !== normEffort && parsed.inputTokens >= 2048) {
+        pm.crossQualified.samples++
+        pm.crossQualified.inputTokens += parsed.inputTokens
+        pm.crossQualified.cachedTokens += parsed.cachedTokens
+        pm.crossQualified.avgHitRate =
+          pm.crossQualified.inputTokens > 0
+            ? Number((pm.crossQualified.cachedTokens / pm.crossQualified.inputTokens).toFixed(4))
+            : 0
+        pm.empiricallyShared = pm.crossQualified.samples >= 2 && pm.crossQualified.avgHitRate >= 0.6
+      }
+    }
+
+    return {
+      key: pmKey,
+      sessionKey,
+      estTokens,
+      ...parsed,
+      empiricallyShared: pm.empiricallyShared,
+    }
+  }
+
+  function buildTelemetrySnapshot() {
+    const byModel = {}
+    for (const [k, v] of telemetryByModel.entries()) {
+      byModel[k] = {
+        ...v,
+        avgHitRate: v.totalInputTokens > 0 ? Number((v.totalCachedTokens / v.totalInputTokens).toFixed(4)) : 0,
+        sameEffort: { ...v.sameEffort },
+        crossEffort: { ...v.crossEffort },
+        crossQualified: { ...v.crossQualified },
+      }
+    }
+    return {
+      ...telemetryTotals,
+      observedCacheHitRate:
+        telemetryTotals.totalInputTokens > 0
+          ? Number((telemetryTotals.totalCachedTokens / telemetryTotals.totalInputTokens).toFixed(4))
+          : 0,
+      byModel,
+    }
   }
 
   /**
@@ -618,7 +930,10 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       let mappedMeta = null
       if (Array.isArray(ctxOpts.supportedEfforts) && ctxOpts.supportedEfforts.length > 0 && logicalEffort) {
         mappedMeta = mapLogicalEffortToSupported(logicalEffort, ctxOpts.supportedEfforts, {
-          preferHigherOnTie: reason === 'tool_chain_error_escalate' || reason === 'deferred_tool_error_escalate',
+          preferHigherOnTie:
+            reason === 'tool_chain_error_escalate' ||
+            reason === 'deferred_tool_error_escalate' ||
+            reason === 'user_retry_escalate',
         })
         if (mappedMeta.effortId) finalEffort = mappedMeta.effortId
       }
@@ -626,6 +941,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       const decision = {
         effort: finalEffort,
         logicalEffort,
+        prevEffort: meta.prevEffort ?? null,
         requested: rawRequested,
         changed: finalEffort !== rawRequested || hasAutoSuffix,
         reason,
@@ -847,6 +1163,27 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
           cacheRisk: kvIsolated ? 'medium_short_rebuild' : 'low_cache_safe',
         }
       }
+      // 3.6 Human correction / frustration self-healing escalation (bounded, non-large-isolated-KV)
+      else if (
+        isContinuationTurn &&
+        entry &&
+        !isToolMessage(lastMsg) &&
+        (entry.effort === 'none' || entry.effort === 'low') &&
+        (entry.escalations || 0) < (c.maxEscalationsPerSession ?? 1) &&
+        (!isLargeContext || !kvIsolated) &&
+        detectUserRetryFeedback(userText)
+      ) {
+        effort = c.deepEffort
+        reason = 'user_retry_escalate'
+        nextEscalations = (entry.escalations || 0) + 1
+        nextPendingEscalation = null
+        phaseDecision = {
+          from: entry.effort,
+          to: effort,
+          reason,
+          cacheRisk: kvIsolated ? 'medium_short_rebuild' : 'low_cache_safe',
+        }
+      }
       // 4. Large-context long session (>= cacheProtectTokens) when KV bucket is isolated
       else if (isLargeContext && kvIsolated) {
         if (entry) {
@@ -854,8 +1191,19 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
           reason = 'kv_cache_sticky'
         } else {
           if (requested === 'max' || requested === 'auto' || !requested || isExplicitAuto) {
-            effort = c.capMaxTo || c.longSessionDefaultEffort
-            reason = requested === 'max' ? 'kv_long_cap_max' : 'kv_long_init_low'
+            if (!isContinuationTurn && requested !== 'max') {
+              const cls = classifyShortPrompt(userText, c)
+              if (cls.score >= 3) {
+                effort = c.deepEffort
+                reason = 'kv_long_init_deep'
+              } else {
+                effort = c.capMaxTo || c.longSessionDefaultEffort
+                reason = 'kv_long_init_low'
+              }
+            } else {
+              effort = c.capMaxTo || c.longSessionDefaultEffort
+              reason = requested === 'max' ? 'kv_long_cap_max' : 'kv_long_init_low'
+            }
           } else {
             effort = requested
             reason = 'kv_long_init_keep'
@@ -932,15 +1280,23 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     const c = loadConfig()
     return {
       ok: true,
-      version: 'v3.1.1',
+      version: ROUTER_VERSION,
       configPath: cfgPath,
       config: c,
       activeSessions: sessions.size,
       stats,
+      telemetry: buildTelemetrySnapshot(),
     }
   }
 
-  return { route, snapshot, clearSessions: () => sessions.clear(), getConfig: loadConfig }
+  function reloadConfig() {
+    cfgMtime = -1
+    cfgSize = -1
+    cfgIno = -1
+    return loadConfig()
+  }
+
+  return { route, recordOutcome, snapshot, clearSessions: () => sessions.clear(), getConfig: loadConfig, reloadConfig }
 }
 
 export { normalizeToolError, extractToolCallId, isToolMessage, mapLogicalEffortToSupported }

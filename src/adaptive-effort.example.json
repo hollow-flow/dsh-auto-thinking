@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "preset": "balanced",
   "models": [
     "*"
   ],

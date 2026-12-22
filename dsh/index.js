@@ -1,14 +1,21 @@
-// dsh/index.js v3.1.1 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
+// dsh/index.js v3.2.0 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
 //
 // In-Place Mode (DEFAULT, mode: 'inplace'):
 //   Reads DSH's internal `llm.adapters` Map and wraps each eligible provider adapter's
-//   `resolveModel`, `prepareCall`, and `stream` methods in memory to inject `Auto (KV-Aware)`
+//   `resolveModel`, `prepareCall`, and `stream` methods in memory to inject `Auto`
 //   directly into existing models' reasoning-effort dropdowns — ZERO duplicate provider groups,
 //   ZERO `@liustack/modlens` group duplication, and 100% native `replayState` preservation.
 //   Does NOT hook `llm.registerAdapter`, and NEVER modifies external bridge scripts on disk
 //   (such as `WorkBuddyBridge/server.mjs`, credentials, or budget/TPD scripts).
 //   If a future DSH version no longer exposes `llm.adapters` as a Map, logs a warning and stays
 //   inactive (never silently spawns duplicate groups unless `mode: 'sibling'` is explicitly configured).
+//
+// v3.2.0 highlights:
+// - Clean `Auto` label (no `(KV-Aware)` suffix; customizable via `config.autoLabel`).
+// - Cross-model stale `'auto'` crash guard on 0/1-effort models in `prepareCall`.
+// - Zero-copy streaming usage side-channel telemetry (`router.recordOutcome(...)`, inplace + sibling).
+// - Loopback-socket + DSH connection-auth fenced `/dsh-auto-thinking/api` route for `dsh/client.js`.
+// - Composer quick pill + popover + customizable native keyboard shortcuts (no `/thinking` slash command).
 //
 // Optional Sibling Mode (explicit opt-in via `mode: 'sibling'`):
 //   Mounts separate `<Provider> (Auto Effort)` wrapper groups via `llm.registerAdapter`.
@@ -27,11 +34,17 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
+import { createAdaptiveRouter, PRESETS } from '../src/adaptive-effort.mjs'
 import { extractSupportedEffortIds, mapLogicalEffortToSupported } from '../src/effort-map.mjs'
 
 export const name = 'dsh-auto-thinking'
 export const inject = ['llm']
+
+const PLUGIN_VERSION = '3.2.0'
+const API_ROUTE_PATH = '/dsh-auto-thinking/api'
+const API_MAX_BODY_BYTES = 16 * 1024
+const LOOPBACK_REFUSAL = 'request refused: this route answers same-origin loopback only'
+const VALID_PRESETS = new Set(Object.keys(PRESETS))
 
 export const KV_WRAPPED_SYMBOL = Symbol.for('kv-router.wrapped')
 export const KV_INPLACE_SYMBOL = Symbol.for('kv-router.inplace-decorated')
@@ -40,11 +53,22 @@ const ORIG_REASONING_META = new WeakMap()
 
 const REGISTERED_WRAPPER_IDS = new Set()
 const WRAPPER_SUFFIX = '-auto'
+const DEFAULT_AUTO_LABEL = 'Auto'
 const AUTO_EFFORT_OPTION = Object.freeze({
   id: 'auto',
-  name: 'Auto (KV-Aware)',
+  name: DEFAULT_AUTO_LABEL,
   description: 'KV-cache-aware adaptive reasoning effort (choose any other level for manual passthrough)',
 })
+
+function resolveAutoEffortOption(autoLabel) {
+  const clean = typeof autoLabel === 'string' && autoLabel.trim() !== '' ? autoLabel.trim() : DEFAULT_AUTO_LABEL
+  if (clean === DEFAULT_AUTO_LABEL) return AUTO_EFFORT_OPTION
+  return Object.freeze({
+    id: 'auto',
+    name: clean,
+    description: AUTO_EFFORT_OPTION.description,
+  })
+}
 
 const SKIP_WRAPPER_ID_RE = /(?:-(?:auto|kvauto)$|^kv-auto-)/i
 const OTHER_WRAPPER_ID_RE = /(?:^modlens-|-modlens$|^deepseek-modlens$)/i
@@ -71,16 +95,17 @@ function extractAdapterFromEntry(reg) {
 }
 
 /**
- * Build ModelInfo with `Auto (KV-Aware)` prepended & deduplicated,
+ * Build ModelInfo with `Auto` (or custom `autoLabel`) prepended & deduplicated,
  * leaving the original `efforts` array completely unmutated.
  */
-export function withAutoEffortModelInfo(upstreamInfo, providerId, { defaultToAuto = false } = {}) {
+export function withAutoEffortModelInfo(upstreamInfo, providerId, { defaultToAuto = false, autoLabel } = {}) {
   const origEfforts = Array.isArray(upstreamInfo?.reasoning?.efforts) ? upstreamInfo.reasoning.efforts : []
   const concreteEfforts = filterConcreteEfforts(origEfforts)
   const hasAutoAlready = origEfforts.some((e) => e && String(typeof e === 'string' ? e : e.id || '').toLowerCase() === 'auto')
+  const autoOpt = resolveAutoEffortOption(autoLabel)
   const efforts = hasAutoAlready
     ? origEfforts.map((e) => (typeof e === 'string' ? { id: e, name: e } : { ...e }))
-    : [AUTO_EFFORT_OPTION, ...origEfforts.map((e) => (typeof e === 'string' ? { id: e, name: e } : { ...e }))]
+    : [autoOpt, ...origEfforts.map((e) => (typeof e === 'string' ? { id: e, name: e } : { ...e }))]
   const enhanced = {
     ...upstreamInfo,
     provider: providerId ?? upstreamInfo.provider,
@@ -138,13 +163,28 @@ function isAutoEffort(value) {
 function createAuditEmitter(config) {
   const configDir = config.configDir !== undefined ? config.configDir : path.join(os.homedir(), '.dsh')
   const envEnabled = process.env.KV_ROUTER_AUDIT_LOG === '1' || process.env.KV_ROUTER_AUDIT_LOG === 'true'
-  const enabled = config.auditLog === true || (config.auditLog !== false && envEnabled)
-  const logFile = configDir && enabled ? path.join(configDir, 'kv-router-dsh.log') : null
+  let runtimeOverride = null
+  let routerRef = null
+  const isEnabled = () => {
+    if (typeof runtimeOverride === 'boolean') return runtimeOverride
+    if (config.auditLog === true) return true
+    if (config.auditLog === false) return false
+    if (envEnabled) return true
+    if (routerRef && typeof routerRef.getConfig === 'function') {
+      try {
+        return routerRef.getConfig().auditLog === true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+  const logFile = configDir ? path.join(configDir, 'kv-router-dsh.log') : null
   const maxLogBytes =
     typeof config.maxLogBytes === 'number' && config.maxLogBytes > 0 ? config.maxLogBytes : DEFAULT_MAX_AUDIT_LOG_BYTES
 
   const emitAudit = (entry) => {
-    if (!logFile) return
+    if (!logFile || !isEnabled()) return
     try {
       if (!fs.existsSync(configDir)) return
       try {
@@ -166,7 +206,267 @@ function createAuditEmitter(config) {
       // Never impact live streaming on logging failure
     }
   }
-  return { configDir, emitAudit }
+  return {
+    configDir,
+    emitAudit,
+    isEnabled,
+    setOverride: (val) => {
+      runtimeOverride = typeof val === 'boolean' ? val : null
+    },
+    setRouter: (r) => {
+      routerRef = r
+    },
+  }
+}
+
+function extractUsageFromChunk(chunk) {
+  if (!chunk || typeof chunk !== 'object') return null
+  const candidate =
+    chunk.usage || chunk.usageMetadata || chunk.response?.usage || (chunk.type === 'usage' ? chunk : null)
+  if (!candidate || typeof candidate !== 'object') return null
+  const hasTokenCount =
+    typeof candidate.prompt_tokens === 'number' ||
+    typeof candidate.input_tokens === 'number' ||
+    typeof candidate.inputTokens === 'number' ||
+    typeof candidate.promptTokens === 'number' ||
+    typeof candidate.promptTokenCount === 'number' ||
+    typeof candidate.input === 'number' ||
+    typeof candidate.cacheReadTokens === 'number' ||
+    typeof candidate.cacheWriteTokens === 'number'
+  return hasTokenCount ? candidate : null
+}
+
+function wrapStreamWithUsageTelemetry(rawStream, meta, router) {
+  if (!rawStream || typeof rawStream[Symbol.asyncIterator] !== 'function') {
+    return rawStream
+  }
+  return (async function* () {
+    let lastUsage = null
+    for await (const chunk of rawStream) {
+      const usage = extractUsageFromChunk(chunk)
+      if (usage) lastUsage = usage
+      yield chunk
+    }
+    if (lastUsage && typeof router?.recordOutcome === 'function') {
+      try {
+        router.recordOutcome({
+          provider: meta.provider,
+          model: meta.model,
+          sessionKey: meta.sessionKey,
+          effort: meta.effort,
+          prevEffort: meta.prevEffort,
+          estTokens: meta.estTokens,
+          usage: lastUsage,
+        })
+      } catch {
+        // Telemetry must never break stream completion
+      }
+    }
+  })()
+}
+
+function resolveConfigDir(config = {}) {
+  return config.configDir !== undefined ? config.configDir : path.join(os.homedir(), '.dsh')
+}
+
+function updateAdaptiveConfigFile(configDir, patch, router = null) {
+  if (!configDir) {
+    throw new Error('configDir is unavailable')
+  }
+  const cfgPath = path.join(configDir, 'adaptive-effort.json')
+  let existing = {}
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed
+  } catch {
+    existing = {}
+  }
+  const next = { ...existing, ...patch }
+  fs.mkdirSync(configDir, { recursive: true })
+  const tmpPath = `${cfgPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  fs.renameSync(tmpPath, cfgPath)
+  if (router && typeof router.reloadConfig === 'function') {
+    router.reloadConfig()
+  } else if (router && typeof router.getConfig === 'function') {
+    router.getConfig()
+  }
+  return { cfgPath, config: next }
+}
+
+const LOOPBACK_IPV4_RE = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/
+
+function isLoopbackRemoteAddress(addr) {
+  if (typeof addr !== 'string' || addr === '') return false
+  if (addr === '::1') return true
+  const candidate = addr.startsWith('::ffff:') ? addr.slice(7) : addr
+  if (!LOOPBACK_IPV4_RE.test(candidate)) return false
+  return candidate.split('.').every((part) => Number(part) <= 255)
+}
+
+function isLoopbackHost(hostname) {
+  if (hostname === 'localhost' || hostname === '[::1]') return true
+  const parts = hostname.split('.')
+  return (
+    parts.length === 4 && parts[0] === '127' && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  )
+}
+
+export function isTrustedLoopbackRequest(req) {
+  if (!isLoopbackRemoteAddress(req?.socket?.remoteAddress)) return false
+  const host = req?.headers?.host
+  if (typeof host !== 'string' || host === '') return false
+  let hostUrl
+  try {
+    hostUrl = new URL(`http://${host}`)
+  } catch {
+    return false
+  }
+  if (!isLoopbackHost(hostUrl.hostname)) return false
+  if (req?.headers?.['sec-fetch-site'] === 'cross-site') return false
+  const origin = req?.headers?.origin
+  if (origin === undefined) return true
+  try {
+    return new URL(origin).host === hostUrl.host
+  } catch {
+    return false
+  }
+}
+
+function getEnhancedProviders(handle) {
+  const out = new Set()
+  if (!handle) return []
+  if (handle.decoratedAdapters instanceof Map) {
+    for (const [, entry] of handle.decoratedAdapters.entries()) {
+      for (const pid of entry?.providers || []) out.add(pid)
+    }
+  } else if (handle.registrations instanceof Map) {
+    for (const [upstream] of handle.registrations.entries()) out.add(upstream)
+  }
+  return [...out]
+}
+
+function buildApiPayload(runtimeState, extra = null) {
+  const cfg = runtimeState.router.getConfig()
+  const snap = runtimeState.router.snapshot()
+  const rawLabel = runtimeState.config?.autoLabel
+  return {
+    ok: true,
+    version: PLUGIN_VERSION,
+    mode: runtimeState.handle?.mode || 'inactive',
+    providers: getEnhancedProviders(runtimeState.handle),
+    config: {
+      preset: cfg.preset || 'balanced',
+      lockAfterFirstTurn: cfg.lockAfterFirstTurn !== false,
+      auditLog: runtimeState.auditEmitter.isEnabled(),
+      autoLabel: typeof rawLabel === 'string' && rawLabel.trim() !== '' ? rawLabel.trim() : DEFAULT_AUTO_LABEL,
+      defaultToAuto: runtimeState.config?.defaultToAuto === true,
+    },
+    snapshot: snap,
+    ...(extra || {}),
+  }
+}
+
+function registerStatusApiRoute(scope, runtimeState) {
+  const webServer = scope?.webServer
+  if (!webServer || typeof webServer.register !== 'function') return () => {}
+  const off = webServer.register({
+    name: 'dsh-auto-thinking-api',
+    kind: 'exact',
+    path: API_ROUTE_PATH,
+    handler: async (req, res) => {
+      const send = (status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(body))
+      }
+      const connection =
+        (typeof scope?.get === 'function' ? scope.get('connection') : undefined) ??
+        (typeof runtimeState.ctx?.get === 'function' ? runtimeState.ctx.get('connection') : undefined)
+      if (typeof connection?.requestRejection === 'function') {
+        const rejection = connection.requestRejection(req)
+        if (rejection !== undefined) {
+          send(rejection, {
+            error: rejection === 401 ? 'request refused: authentication required' : LOOPBACK_REFUSAL,
+          })
+          return
+        }
+      }
+      if (!isTrustedLoopbackRequest(req)) {
+        send(403, { error: LOOPBACK_REFUSAL })
+        return
+      }
+      if (req.method === 'GET') {
+        send(200, buildApiPayload(runtimeState))
+        return
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405).end()
+        return
+      }
+      try {
+        const chunks = []
+        let total = 0
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          total += buf.length
+          if (total > API_MAX_BODY_BYTES) {
+            send(413, { error: 'payload too large (max 16KB)' })
+            if (typeof req.destroy === 'function') req.destroy()
+            return
+          }
+          chunks.push(buf)
+        }
+        const rawText = Buffer.concat(chunks).toString('utf8')
+        const body = rawText ? JSON.parse(rawText) : {}
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          send(400, { error: 'request body must be a JSON object' })
+          return
+        }
+
+        const patch = {}
+        if (Object.hasOwn(body, 'preset')) {
+          const p = typeof body.preset === 'string' ? body.preset.trim().toLowerCase() : ''
+          if (!VALID_PRESETS.has(p)) {
+            send(400, { error: 'invalid preset; expected fast, balanced, or deep' })
+            return
+          }
+          patch.preset = p
+        }
+        if (Object.hasOwn(body, 'lockAfterFirstTurn')) {
+          if (typeof body.lockAfterFirstTurn !== 'boolean') {
+            send(400, { error: 'lockAfterFirstTurn must be a boolean' })
+            return
+          }
+          patch.lockAfterFirstTurn = body.lockAfterFirstTurn
+        }
+        if (Object.hasOwn(body, 'auditLog')) {
+          if (typeof body.auditLog !== 'boolean') {
+            send(400, { error: 'auditLog must be a boolean' })
+            return
+          }
+          patch.auditLog = body.auditLog
+        }
+
+        let cleared = false
+        if (body.action === 'clearSessions') {
+          runtimeState.router.clearSessions()
+          cleared = true
+        }
+
+        if (Object.keys(patch).length > 0) {
+          if (Object.hasOwn(patch, 'auditLog')) {
+            runtimeState.auditEmitter.setOverride(patch.auditLog)
+          }
+          updateAdaptiveConfigFile(runtimeState.configDir, patch, runtimeState.router)
+        }
+
+        send(200, buildApiPayload(runtimeState, { cleared, updated: Object.keys(patch) }))
+      } catch (error) {
+        send(400, { error: String(error?.message || error) })
+      }
+    },
+  })
+  return typeof off === 'function' ? off : () => {}
 }
 
 function isProviderEligibleInPlace(id, config) {
@@ -208,16 +508,17 @@ function markRoutedOptions(opts) {
 }
 
 /**
- * In-Place Decorator Mode (v3.1 DEFAULT):
- * Injects `Auto (KV-Aware)` directly into existing & future DSH provider adapters with ZERO duplicate groups.
+ * In-Place Decorator Mode (v3.2 DEFAULT):
+ * Injects `Auto` directly into existing & future DSH provider adapters with ZERO duplicate groups.
  */
-export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = null) {
+export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = null, internalOpts = null) {
   const llm = ctx?.llm
   if (!llm || !(llm.adapters instanceof Map)) {
     return Object.assign(() => {}, { sweep: async () => {}, router: routerInstance, decoratedAdapters: new Map(), mode: 'inactive' })
   }
 
-  const { configDir, emitAudit } = createAuditEmitter(config)
+  const auditEmitter = internalOpts?.auditEmitter || createAuditEmitter(config)
+  const { configDir, emitAudit } = auditEmitter
   const router =
     routerInstance ||
     createAdaptiveRouter(configDir, {
@@ -226,6 +527,7 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
     })
 
   const defaultToAuto = config.defaultToAuto === true
+  const autoLabel = config.autoLabel
   let active = true
   const DISPATCHED_OPTIONS = new WeakSet()
   const decoratedAdapters = new Map() // adapter -> { restore: () => void, providers: Set<string> }
@@ -287,7 +589,7 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
       return invokeRawStream(rawStreamFn, options)
     }
 
-    // 3. Auto (KV-Aware) mode: route with full system + tools + toolHistory + sessionId
+    // 3. Auto mode: route with full system + tools + toolHistory + sessionId
     const messages = Array.isArray(options.messages) ? options.messages : []
     const routingMessages =
       typeof options.system === 'string' && options.system.length > 0
@@ -343,7 +645,19 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
     const nextOpts = { ...options }
     if (targetEffort === undefined) delete nextOpts.reasoningEffort
     else nextOpts.reasoningEffort = targetEffort
-    return invokeRawStream(rawStreamFn, markRoutedOptions(nextOpts))
+    const rawStream = invokeRawStream(rawStreamFn, markRoutedOptions(nextOpts))
+    return wrapStreamWithUsageTelemetry(
+      rawStream,
+      {
+        provider,
+        model: options.model,
+        sessionKey: decision.sessionKey,
+        effort: decision.logicalEffort || targetEffort,
+        prevEffort: decision.prevEffort,
+        estTokens: decision.estTokens,
+      },
+      router,
+    )
   }
 
   const decorateAdapter = (adapter, providerIds = []) => {
@@ -378,7 +692,7 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
         if (!active || !isProviderEligibleInPlace(provider, config) || !hasRoutableEfforts(rawInfo)) {
           return rawInfo
         }
-        return withAutoEffortModelInfo(rawInfo, provider, { defaultToAuto })
+        return withAutoEffortModelInfo(rawInfo, provider, { defaultToAuto, autoLabel })
       }
       adapter.resolveModel = wrappedResolveModel
     }
@@ -402,9 +716,37 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
           origEfforts = filterConcreteEfforts(call.model?.reasoning?.efforts)
           const rawDef = call.model?.reasoning?.defaultEffort
           origDefault = rawDef && String(rawDef).toLowerCase() !== 'auto' ? rawDef : undefined
-          enhancedModel = withAutoEffortModelInfo(call.model, provider, { defaultToAuto })
+          enhancedModel = withAutoEffortModelInfo(call.model, provider, { defaultToAuto, autoLabel })
         } else {
-          return call
+          // Cross-model stale 'auto' crash guard: sanitize only literal 'auto' on 0/1-effort models,
+          // while leaving non-'auto' requests 100% untouched (exact same object reference, zero clone).
+          const rawStreamFn = call.stream
+          if (typeof rawStreamFn !== 'function') return call
+          const rawDef = call.model?.reasoning?.defaultEffort
+          const fallbackEffort =
+            rawDef && typeof rawDef === 'string' && !isAutoEffort(rawDef) ? rawDef : undefined
+          return {
+            ...call,
+            stream: (options) => {
+              if (!active || !options || options[KV_ROUTED_SYMBOL] || !isAutoEffort(options.reasoningEffort)) {
+                return invokeRawStream(rawStreamFn, options)
+              }
+              emitAudit({
+                event: 'stream',
+                mode: 'stale_auto_guard',
+                inPlace: true,
+                provider,
+                model: options.model,
+                sessionId: options.sessionId || null,
+                requestedEffort: options.reasoningEffort,
+                targetEffort: fallbackEffort ?? null,
+              })
+              const nextOpts = { ...options }
+              if (fallbackEffort === undefined) delete nextOpts.reasoningEffort
+              else nextOpts.reasoningEffort = fallbackEffort
+              return invokeRawStream(rawStreamFn, markRoutedOptions(nextOpts))
+            },
+          }
         }
 
         const rawStreamFn = call.stream
@@ -649,13 +991,14 @@ export function registerInPlaceAutoEffort(ctx, config = {}, routerInstance = nul
  * Legacy Sibling Wrapper Mode (opt-in via `config.mode = 'sibling'`):
  * Registers separate `<Provider> (Auto Effort)` provider groups via `llm.registerAdapter`.
  */
-export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInstance = null) {
+export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInstance = null, internalOpts = null) {
   const llm = ctx?.llm
   if (!llm || typeof llm.registerAdapter !== 'function' || typeof llm.stream !== 'function') {
     return () => {}
   }
 
-  const { configDir, emitAudit } = createAuditEmitter(config)
+  const auditEmitter = internalOpts?.auditEmitter || createAuditEmitter(config)
+  const { configDir, emitAudit } = auditEmitter
   const router =
     routerInstance ||
     createAdaptiveRouter(configDir, {
@@ -768,7 +1111,10 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
           const info = outcome.value
           if (!hasRoutableEfforts(info)) continue
           out.push({
-            ...withAutoEffortModelInfo(info, providerId, { defaultToAuto: config.defaultToAuto !== false }),
+            ...withAutoEffortModelInfo(info, providerId, {
+              defaultToAuto: config.defaultToAuto !== false,
+              autoLabel: config.autoLabel,
+            }),
             name: `${info.name ?? listed[i].name ?? listed[i].id} (Auto)`,
           })
         }
@@ -781,7 +1127,13 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
             `Model "${model}" on provider "${upstream}" has fewer than 2 reasoning effort levels and cannot use Auto Effort.`,
           )
         }
-        return { ...withAutoEffortModelInfo(info, providerId, { defaultToAuto: config.defaultToAuto !== false }), id: model }
+        return {
+          ...withAutoEffortModelInfo(info, providerId, {
+            defaultToAuto: config.defaultToAuto !== false,
+            autoLabel: config.autoLabel,
+          }),
+          id: model,
+        }
       },
       async prepareCall(provider, model, signal) {
         return {
@@ -922,13 +1274,25 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
             via: forwardedVia,
           })
 
-          yield* llm.stream({
+          const rawStream = llm.stream({
             ...options,
             provider: upstream,
             messages,
             reasoningEffort: targetEffort,
             via: forwardedVia,
           })
+          yield* wrapStreamWithUsageTelemetry(
+            rawStream,
+            {
+              provider: upstream,
+              model: options.model,
+              sessionKey: decision.sessionKey,
+              effort: decision.logicalEffort || targetEffort,
+              prevEffort: decision.prevEffort,
+              estTokens: decision.estTokens,
+            },
+            router,
+          )
         })()
       },
     }
@@ -1164,9 +1528,9 @@ export function registerSiblingAutoEffortProviders(ctx, config = {}, routerInsta
  * If `llm.adapters` is not exposed as a Map, logs a warning and stays inactive instead of silently spawning
  * duplicate groups — users must explicitly opt into `config.mode = 'sibling'` for separate groups.
  */
-export function registerAutoEffortProviders(ctx, config = {}, routerInstance = null) {
+export function registerAutoEffortProviders(ctx, config = {}, routerInstance = null, internalOpts = null) {
   if (config.mode === 'sibling') {
-    return registerSiblingAutoEffortProviders(ctx, config, routerInstance)
+    return registerSiblingAutoEffortProviders(ctx, config, routerInstance, internalOpts)
   }
   const llm = ctx?.llm
   if (!llm || !(llm.adapters instanceof Map)) {
@@ -1181,20 +1545,62 @@ export function registerAutoEffortProviders(ctx, config = {}, routerInstance = n
       mode: 'inactive',
     })
   }
-  return registerInPlaceAutoEffort(ctx, config, routerInstance)
+  return registerInPlaceAutoEffort(ctx, config, routerInstance, internalOpts)
 }
 
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['llm'], (scope) => registerAutoEffortProviders(scope, config))
-  } else {
-    return registerAutoEffortProviders(ctx, config)
+
+  const configDir = resolveConfigDir(config)
+  const auditEmitter = createAuditEmitter(config)
+  const router = createAdaptiveRouter(configDir, {
+    models: ['*'],
+    ...(config.router || {}),
+  })
+  auditEmitter.setRouter(router)
+  const runtimeState = {
+    ctx,
+    handle: null,
+    router,
+    configDir,
+    auditEmitter,
+    config,
   }
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['llm'], (scope) => {
+      const handle = registerAutoEffortProviders(scope, config, router, { auditEmitter })
+      runtimeState.handle = handle
+      return () => {
+        if (runtimeState.handle === handle) runtimeState.handle = null
+        handle()
+      }
+    })
+    ctx.inject(['webServer'], (scope) => {
+      const off = registerStatusApiRoute(scope, runtimeState)
+      if (typeof scope.effect === 'function') {
+        scope.effect(() => off, 'dsh-auto-thinking: /dsh-auto-thinking/api route')
+      } else {
+        return off
+      }
+    })
+    return
+  }
+
+  const handle = registerAutoEffortProviders(ctx, config, router, { auditEmitter })
+  runtimeState.handle = handle
+  return handle
 }
 
 // Backwards-compatible library re-exports for programmatic consumers
-export { createAdaptiveRouter, estimateRequestTokens, classifyShortPrompt, stripAutoSuffix } from '../src/adaptive-effort.mjs'
+export {
+  createAdaptiveRouter,
+  estimateRequestTokens,
+  classifyShortPrompt,
+  stripAutoSuffix,
+  detectUserRetryFeedback,
+  PRESETS,
+} from '../src/adaptive-effort.mjs'
 export { mapLogicalEffortToSupported, extractSupportedEffortIds } from '../src/effort-map.mjs'
 export { adaptHttpRequest, detectProtocol, parseGeminiRequestUrl } from '../src/provider-adapters.mjs'
 export { runLiveKvProbe, analyzeProbeResult, extractNormalizedUsage } from '../src/kv-probe-core.mjs'

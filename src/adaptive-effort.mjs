@@ -1,7 +1,7 @@
-// adaptive-effort.mjs v3.2.0 — Universal KV-Cache-Aware Adaptive Effort Router
+// adaptive-effort.mjs v3.2.1 — Universal KV-Cache-Aware Adaptive Effort Router
 // Supports OpenAI (GPT-5/o3/o4-mini), Anthropic (Claude), Google (Gemini), DeepSeek, Kimi, Qwen, GLM,
 // OpenRouter, and native DSH Cordis plugins with strict auto opt-in, lock-after-first-turn KV safety,
-// presets, large-context complex turn-1 breakout, user correction escalation, and live usage telemetry.
+// large-context complex turn-1 breakout, user correction escalation, and live usage telemetry.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,22 +17,9 @@ import {
 } from './phase-router.mjs'
 
 const KEY_VERSION = 'v3.1'
-const ROUTER_VERSION = 'v3.2.0'
+const ROUTER_VERSION = 'v3.2.1'
 const MAX_TELEMETRY_MODELS = 100
 const STATIC_HIGH_EST_REASONING_TOKENS = 2400
-
-export const PRESETS = Object.freeze({
-  balanced: Object.freeze({}),
-  fast: Object.freeze({
-    shortCodingEffort: 'none',
-    deepEffort: 'medium',
-  }),
-  deep: Object.freeze({
-    shortSimpleEffort: 'none',
-    shortCodingEffort: 'medium',
-    deepEffort: 'high',
-  }),
-})
 
 const ESTIMATED_REASONING_BUDGET = Object.freeze({
   none: 0,
@@ -47,7 +34,6 @@ const ESTIMATED_REASONING_BUDGET = Object.freeze({
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
-  preset: 'balanced',
   models: ['*'],
   strictAutoMode: true,
   lockAfterFirstTurn: true,
@@ -355,15 +341,13 @@ function stripUndefinedFields(obj) {
   return out
 }
 
-function resolvePresetConfig(rawMerged) {
+function normalizeConfig(rawMerged) {
   const clean = stripUndefinedFields(rawMerged)
-  const rawPreset = typeof clean.preset === 'string' ? clean.preset.trim().toLowerCase() : 'balanced'
-  const presetName = Object.hasOwn(PRESETS, rawPreset) ? rawPreset : 'balanced'
+  // Safely ignore legacy `preset` residue left in older adaptive-effort.json files.
+  delete clean.preset
   return {
     ...DEFAULTS,
-    ...PRESETS[presetName],
     ...clean,
-    preset: presetName,
   }
 }
 
@@ -687,7 +671,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
   const cfgPath = baseDir ? path.join(baseDir, 'adaptive-effort.json') : null
   const cleanInline = stripUndefinedFields(inlineOverrides || {})
   let rawCfg = { ...cleanInline }
-  let cfg = resolvePresetConfig(rawCfg)
+  let cfg = normalizeConfig(rawCfg)
   let cfgMtime = -1
   let cfgSize = -1
   let cfgIno = -1
@@ -723,13 +707,13 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
       if (st.mtimeMs === cfgMtime && st.size === cfgSize && st.ino === cfgIno) return cfg
       const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
       rawCfg = { ...stripUndefinedFields(parsed), ...cleanInline }
-      cfg = resolvePresetConfig(rawCfg)
+      cfg = normalizeConfig(rawCfg)
       cfgMtime = st.mtimeMs
       cfgSize = st.size
       cfgIno = st.ino
     } catch {
       rawCfg = { ...cleanInline }
-      cfg = resolvePresetConfig(rawCfg)
+      cfg = normalizeConfig(rawCfg)
       cfgMtime = -1
       cfgSize = -1
       cfgIno = -1
@@ -741,7 +725,7 @@ export function createAdaptiveRouter(baseDir = null, inlineOverrides = null) {
     const profiles = _baseCfg.providerProfiles && typeof _baseCfg.providerProfiles === 'object' ? _baseCfg.providerProfiles : {}
     const prof = (provider && profiles[provider]) || profiles[cleanModel] || null
     if (!prof && !ctxOpts?.configOverrides) return _baseCfg
-    return resolvePresetConfig({
+    return normalizeConfig({
       ...rawCfg,
       ...stripUndefinedFields(prof || {}),
       ...stripUndefinedFields(ctxOpts?.configOverrides || {}),

@@ -1,24 +1,22 @@
-# Live DSH Verification Evidence (`v3.2.0` & `v3.1.1`)
+# Live DSH Verification Evidence (`v3.2.1` & `v3.1.1`)
 
 Permanent, archived logs and sanitized screenshots from isolated and real DeepSeek Harness (`dsh web`) verification runs.
 
-## `v3.2.0` Live UI & Cross-Model Verification (2026-12-23)
+## `v3.2.1` Minimalist Auto Verification (2026-12-23)
 
 Captured in an isolated dark-theme `dsh web` (`0.2.0-rc.2`) instance with zero personal workspace paths (`1280×800`, headless Chrome):
 
 | File | Size / Resolution | What It Proves |
 | :--- | :--- | :--- |
-| [`v320_conversation_auto_preview.png`](./v320_conversation_auto_preview.png) | 91,886 B · 1280×800 | **Composer Quick Pill & Clean `Auto` Label**: Multi-turn dark-mode conversation using native bracketless `Auto`, live composer popover (`Ctrl+Alt+E` / `Ctrl+Alt+Y`, 1/2/3 presets, one-click `Auto 已开启 · 切回默认`, Turn-1 lock toggle, reset locks, mini telemetry `轮次 2 · 命中 87.7% · 最近 Auto → off`) |
-| [`v320_plugin_cockpit.png`](./v320_plugin_cockpit.png) | 70,479 B · 1280×800 | **Plugin Cockpit & Vector Icon**: Plugin detail page for `dsh-auto-thinking v3.2.0` with rendered `assets/icon.svg` (128×128), `mode: inplace`, shortcut hints, non-zero telemetry (`路由轮次 2`, `KV 锁档次数 1`, `实测缓存命中率 86.6%` / `3,100 / 3,580`, est. saved `~4,800`), presets, Turn-1 lock ON, audit log OFF by default, and recent traces (`session_first_turn_lock`, `short_simple_fast_0`) |
-| [`v320_shortcuts_settings.png`](./v320_shortcuts_settings.png) | 65,717 B · 1280×800 | **Native Customizable Shortcuts**: `设置 → 编辑快捷键` lists `切换 Auto 思考预设` (`Ctrl + Alt + E`) and `打开/收起 Auto 思考快捷面板` (`Ctrl + Alt + Y`) with clickable keycap recording triggers |
+| [`v321_conversation_auto_preview.png`](./v321_conversation_auto_preview.png) | 66,081 B · 1280×800 | **Clean `Auto` Dropdown & Zero Composer Clutter**: Multi-turn dark-mode Redis troubleshooting conversation (`72 tok/s · 缓存命中 88%`), native reasoning-effort dropdown open showing `Default` / `Auto ✓` / `Off` / `Low` / `High` / `Max`, and a completely clean composer toolbar with zero extra quick pill buttons or popovers |
+| [`v321_plugin_cockpit.png`](./v321_plugin_cockpit.png) | 66,399 B · 1280×800 | **Streamlined Plugin Diagnostics Card**: `插件 → dsh-auto-thinking v3.2.1` with vector `assets/icon.svg`, `mode: inplace`, live telemetry refreshed immediately on mount (`路由轮次 3`, `KV 锁档次数 2`, `实测缓存命中率 87.8%` / `5,020 / 5,720`, est. saved `~7,200`), two toggles (`首轮锁档保缓存` ON, `审计日志` OFF), last 5 routing traces, and `刷新` / `清空会话锁档` — zero preset buttons and zero shortcut hints |
 
-### Cross-Model Anti-Crash Verification Summary (`v3.2.0`)
+### Runtime & Contract Checks (`v3.2.1`)
 
-1. **Multi-effort model (`deepseek-v4.1-flash`, `Auto`)**: Two fast mock turns routed via `Auto → off` (`short_simple_fast_0`, then `session_first_turn_lock`), reaching `86.6%` observed cache hit rate (`3,100 / 3,580`); popover displays `Auto 已开启 · 切回默认`.
-2. **Single-effort model (`single-effort-model`, `high` only)**: Switching inside the same session cleanly drops `Auto` (composer shows `Single Effort Model Default`), hides the popover's Auto toggle row (`hasAutoToggle: false`), sends zero `reasoning_effort: "auto"` upstream, and triggers zero `UNSUPPORTED_REASONING_EFFORT` errors.
-3. **No-effort model (`no-effort-model`, no `reasoningEfforts`)**: Switching inside the same session keeps the popover's Auto toggle row hidden (`hasAutoToggle: false`), sends no `reasoning_effort` or `thinking` field upstream, and replies without error.
-4. **Switch back to multi-effort (`deepseek-v4.1-flash`)**: Popover restores `为本会话开启 Auto` (`hasAutoToggle: true`) and completes cleanly with zero `UNSUPPORTED_REASONING_EFFORT` errors.
-5. **Direct `stale_auto_guard` adapter check**: Calling wrapped `prepareCall(...).stream({ reasoningEffort: "auto" })` directly returns `high` for `single-effort-model` and deletes the `reasoningEffort` key (`hasKey: false`) for `no-effort-model`.
+1. **`GET dsh-auto-thinking/api` & `POST` validation**: `GET` returns `version: "3.2.1"`, `mode: "inplace"`, `config` keys strictly `["auditLog", "autoLabel", "defaultToAuto", "lockAfterFirstTurn"]` (no `preset`); `POST {"preset":"fast"}` returns HTTP `400`.
+2. **Zero UI residue**: `composerCheck.badPill: []`, `dialogCount: 0`, `shortcutResidue.hasAutoThinkingShortcut: false`, `cockpitState.hasPresetUI: false`, `cockpitState.hasShortcutHints: false`, `privacyHit: false`.
+3. **Live cross-model guard**: Switching from `deepseek-v4.1-flash` (`Auto`) to `no-effort-model` inside the same session sends neither `reasoning_effort` nor `thinking` and triggers zero `UNSUPPORTED_REASONING_EFFORT` errors (the automated click helper skipped the intermediate `single-effort-model` selection in this UI capture; both 1-effort and 0-effort `stale_auto_guard` paths are directly verified by `tests/repro-v301.test.mjs`).
+4. **Live mount-refresh & on-demand polling verified**: `dsh/client.js` runs a single non-blocking startup probe without a global 30s background `ctx.effect` timer; `AutoThinkingCard` refreshes unconditionally on mount whenever `!store.getSnapshot().loading` (self-healing transient startup failures while keeping persistent `401`/`403`/`404` silent) and polls every 30s only while mounted (cleaned up on unmount).
 
 ---
 

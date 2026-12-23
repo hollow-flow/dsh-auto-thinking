@@ -1,4 +1,4 @@
-// provider-adapters.mjs v3.2.0 — 4-Protocol Normalization & Verified Parameter Legality
+// provider-adapters.mjs v3.2.1 — 4-Protocol Normalization & Verified Parameter Legality
 // Supports:
 //   1. OpenAI Chat Completions (/v1/chat/completions) — GPT-5/o3/o4-mini, DeepSeek V4/V3.2, GLM-4.5+/5, Qwen3, Kimi K3, OpenRouter
 //   2. OpenAI Responses API (/v1/responses) — GPT-5 / o3 / o4-mini / Codex (including previous_response_id chains)

@@ -2,6 +2,23 @@
 
 All notable changes to `dsh-auto-thinking` are documented here.
 
+## [3.2.1] - 2026-12-23
+
+Minimalist regression release returning `Auto` to a pure zero-configuration automatic experience: removes redundant manual thinking presets (`fast`/`balanced`/`deep`), composer quick pill/popover, and global shortcuts while keeping all `v3.2.0` routing intelligence, cross-model guard, live KV telemetry, and `v3.1.1` safety red lines intact.
+
+### Removed
+- **Composer quick pill, popover & `react-dom` dependency (`dsh/client.js`)**: Removed `conversation.input.right` slot mounting, `createQuickButton`, Portal popover positioning (`computePopoverPosition`), `useSessionModelAutoState`, `modelDirectories`/`sessions` injection, and multi-instance panel focus state (`dsh/client.js` reduced from 2,053 lines to 645 lines).
+- **Global shortcuts (`dsh/client.js`)**: Removed `shortcuts` injection, `SHORTCUT_IDS`, `buildShortcutCommands`, `filterDefaultsForHost`, `readShortcutHints`, `formatShortcutKeys`, and `createKeycap`.
+- **Three-tier manual presets (`src/adaptive-effort.mjs`, `dsh/index.js`, `src/adaptive-effort.example.json`)**:
+  - Removed `PRESETS`, `DEFAULTS.preset`, `resolvePresetConfig`, and `"preset"` in `adaptive-effort.example.json`. Legacy `adaptive-effort.json` files with a leftover `"preset"` field are safely ignored without error and do not override standard routing defaults (explicit low-level fields like `shortCodingEffort`/`deepEffort` continue to apply).
+  - Removed `PRESETS` import/re-export and `config.preset` from `GET /dsh-auto-thinking/api`; `POST /dsh-auto-thinking/api` now returns HTTP `400` JSON error if `preset` is supplied (accepting only `lockAfterFirstTurn`, `auditLog`, and `action: 'clearSessions'`).
+- **Plugin-page preset buttons & shortcut hints (`dsh/client.js`)**: `plugins.bundle.config` (`key: 'dsh-auto-thinking'`) now retains only the version/mode/provider header, 4-grid live KV telemetry (+ heuristic saved tokens), two troubleshooting toggles (`Lock after Turn 1`, `Audit log`), last 5 routing traces, and `Refresh` / `Clear Session Locks` buttons. `exports.__card` slimmed to `{ createDashboardCard, createStore, pickLabels }`.
+
+### Changed
+- **Version bumps & docs**: Updated `package.json`, `dsh/index.js`, `dsh/client.js`, `src/adaptive-effort.mjs`, `src/standalone-proxy.mjs`, `src/provider-adapters.mjs`, `bin/kv-router-reset.mjs`, `skills/dsh-auto-thinking/SKILL.md`, `docs/FOR_AGENT_INSTALL.md`, `README.md`, `README.zh-CN.md`, `screenshots.json`, and `docs/evidence/`.
+- **Evidence refreshed**: Replaced the 3 `v320_*.png` screenshots with 2 `1280×800` dark-mode `v321_*.png` screenshots verifying clean composer bar + native `Auto` dropdown and streamlined plugin diagnostics card.
+- **Test coverage**: **227/227** offline tests + **635** fuzz invariants (`148 + 28 + 51`).
+
 ## [3.2.0] - 2026-12-23
 
 Flagship intelligence, UX, and observability upgrade with zero runtime dependencies, preserving all `v3.1.1` safety red lines (no `llm.registerAdapter` hook, no silent `sibling` fallback, audit log default OFF + 5 MB rotation).

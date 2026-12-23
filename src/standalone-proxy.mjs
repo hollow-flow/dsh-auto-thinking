@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// standalone-proxy.mjs v3.2.0 — Zero-Dependency Multi-Protocol KV-Aware Effort Proxy
+// standalone-proxy.mjs v3.2.1 — Zero-Dependency Multi-Protocol KV-Aware Effort Proxy
 // Supports OpenAI Chat (/v1/chat/completions), OpenAI Responses (/v1/responses),
 // Anthropic Messages (/v1/messages), and Google Gemini (:generateContent / :streamGenerateContent).
 //
@@ -104,7 +104,7 @@ export function createProxyServer({
       if (req.method === 'GET' && urlPath === '/healthz') {
         return sendJson(res, 200, {
           ok: true,
-          version: 'v3.2.0',
+          version: 'v3.2.1',
           upstream: upstreamBaseUrl || null,
           routes: Object.keys(routes || {}),
           strictAutoMode: strictAutoMode ?? adaptive.getConfig().strictAutoMode,
@@ -297,9 +297,9 @@ if (isMain) {
   })
 
   server.listen(PORT, HOST, () => {
-    console.log(`[adaptive-proxy v3.2.0] listening on http://${HOST}:${PORT}`)
-    if (UPSTREAM) console.log(`[adaptive-proxy v3.2.0] default upstream -> ${UPSTREAM}`)
-    if (Object.keys(ROUTES).length) console.log(`[adaptive-proxy v3.2.0] multi-routes ->`, ROUTES)
-    console.log(`[adaptive-proxy v3.2.0] strictAutoMode=${STRICT_AUTO} | telemetry: http://${HOST}:${PORT}/v1/adaptive`)
+    console.log(`[adaptive-proxy v3.2.1] listening on http://${HOST}:${PORT}`)
+    if (UPSTREAM) console.log(`[adaptive-proxy v3.2.1] default upstream -> ${UPSTREAM}`)
+    if (Object.keys(ROUTES).length) console.log(`[adaptive-proxy v3.2.1] multi-routes ->`, ROUTES)
+    console.log(`[adaptive-proxy v3.2.1] strictAutoMode=${STRICT_AUTO} | telemetry: http://${HOST}:${PORT}/v1/adaptive`)
   })
 }

@@ -1,12 +1,12 @@
-# dsh-auto-thinking (v3.2.0)
+# dsh-auto-thinking (v3.2.1)
 
-> **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native in-place DeepSeek Harness (DSH) Cordis plugin — adds clean `Auto` directly to existing models with zero duplicate groups, live KV telemetry, composer quick pill + customizable shortcuts, zero-dep plugin dashboard, untouched bridge files on disk, and strict manual preservation.**
+> **KV-cache-aware adaptive reasoning-effort router, opt-in 4-protocol proxy, and native in-place DeepSeek Harness (DSH) Cordis plugin — adds clean `Auto` directly to existing models with zero duplicate groups, zero redundant presets or composer clutter, live KV telemetry, a minimalist plugin-page diagnostics card, untouched bridge files on disk, and strict manual preservation.**
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.2.0-blue" alt="v3.2.0" />
+  <img src="https://img.shields.io/badge/Version-3.2.1-blue" alt="v3.2.1" />
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=node.js&logoColor=white" alt="Node.js >= 18" />
   <img src="https://img.shields.io/badge/Dependencies-0-brightgreen" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/Tests-235%2F235%20%2B%20635%20Fuzz-blue" alt="235/235 Tests + 635 Fuzz" />
+  <img src="https://img.shields.io/badge/Tests-227%2F227%20%2B%20635%20Fuzz-blue" alt="227/227 Tests + 635 Fuzz" />
   <img src="https://img.shields.io/badge/DSH%20Plugin-3--Phase%20Live%20Verified-purple" alt="DSH 3-Phase Live Verified" />
   <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" />
 </p>
@@ -15,18 +15,15 @@
   <b>English</b> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./CHANGELOG.md">Changelog</a> | <a href="./docs/BENCHMARKS.md">Benchmarks</a> | <a href="./docs/FOR_AGENT_INSTALL.md">Auto-Install via Your Agent</a> | <a href="./skills/dsh-auto-thinking/SKILL.md">Agent Skill</a>
 </p>
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/hollow-flow/dsh-auto-thinking/main/docs/evidence/v320_conversation_auto_preview.png" alt="dsh-auto-thinking v3.2.0 clean Auto dropdown and composer quick pill" width="100%" />
-</p>
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/hollow-flow/dsh-auto-thinking/main/docs/evidence/v320_plugin_cockpit.png" alt="dsh-auto-thinking v3.2.0 plugin cockpit" width="100%" />
-      <br /><sub>Plugin Cockpit (Live KV Telemetry &amp; Presets)</sub>
+      <img src="https://raw.githubusercontent.com/hollow-flow/dsh-auto-thinking/main/docs/evidence/v321_conversation_auto_preview.png" alt="dsh-auto-thinking v3.2.1 clean Auto dropdown with zero extra composer buttons" width="100%" />
+      <br /><sub>Clean Native <code>Auto</code> Dropdown (Zero Composer Clutter)</sub>
     </td>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/hollow-flow/dsh-auto-thinking/main/docs/evidence/v320_shortcuts_settings.png" alt="dsh-auto-thinking v3.2.0 customizable shortcuts in Settings" width="100%" />
-      <br /><sub>Customizable Shortcuts in Settings (Web Defaults Shown)</sub>
+      <img src="https://raw.githubusercontent.com/hollow-flow/dsh-auto-thinking/main/docs/evidence/v321_plugin_cockpit.png" alt="dsh-auto-thinking v3.2.1 streamlined plugin telemetry card" width="100%" />
+      <br /><sub>Plugin Diagnostics Card (Read-Only Telemetry &amp; Toggles)</sub>
     </td>
   </tr>
 </table>
@@ -41,7 +38,7 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
 2. **Naive mid-session effort switching destroys KV Prefix Cache**: Empirical multi-trial probing (`bin/kv-probe.mjs --repeats 3`, alternating `A→A→B` / `B→B→A`) proves upstreams like **DeepSeek V4.1 Flash** (`same=91.5%/92.4%` → **`cross=0%`**) and **Step-5 Preview** (`same=98.4%` → **`cross=0%`**) strictly partition KV Prefix Cache by reasoning effort across **both** `low↔high` and `off↔on` transitions.
 3. **Manual UI vs Auto-Router Conflict**: Without explicit opt-in, an effort router overwrites manual user selections or injects unsupported parameters into non-reasoning models (such as `gpt-4o`).
 
-**`dsh-auto-thinking v3.2.0`** solves these with **zero runtime dependencies**:
+**`dsh-auto-thinking v3.2.1`** solves these with **zero runtime dependencies**:
 * 🔌 **Native In-Place DSH Cordis Plugin (`dsh/index.js`, default `mode: 'inplace'`)**: Adds clean **`Auto`** directly into each existing reasoning-capable model's dropdown (optional `config.autoLabel` override) with **ZERO duplicate provider groups**, **ZERO `@liustack/modlens` group duplication**, and **100% native `replayState` preservation**.
   * **How it works (honest runtime disclosure)**: Never modifies external bridge files on disk (`WorkBuddyBridge/server.mjs`, credentials, budget/TPD scripts) and **does not patch `llm.registerAdapter`**. Inside DSH's memory, it reads DSH's internal `llm.adapters` `Map`, wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods, and refreshes UI catalogs via `llm/models-updated` / `llm.emitAdaptersUpdated()`. If a future DSH upgrade hides `llm.adapters`, the plugin logs a warning and stays **inactive** (never silently creates duplicate groups unless you explicitly set `mode: 'sibling'`).
   * **Cross-model crash guard**: If a session switches from `Auto` to a 0/1-effort model, `prepareCall` sanitizes only stale `reasoningEffort: 'auto'` to that model's non-`auto` `defaultEffort` (or deletes the field) while passing non-`auto` requests verbatim (`===`, zero clone) to prevent `UNSUPPORTED_REASONING_EFFORT`.
@@ -50,16 +47,15 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
   * Selecting **`Auto`** runs **lock-after-first-turn** adaptive routing (observing `options.system`, `options.tools`, `options.toolHistory`, and `options.sessionId`) and maps `'auto'` to one of that model's own declared concrete efforts before leaving DSH — literal `'auto'` never reaches WorkBuddyBridge or upstream APIs.
   * Auxiliary DSH requests (`options.purpose` set, e.g., `session-title`, `compaction`) bypass routing cleanly without forwarding literal `'auto'`.
   * Audit logging is **OFF by default** (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` opt-in, with 5 MB rotation to `.log.1`). Historical v3.1.1 3-phase enable/disable/re-enable live evidence is archived in [`docs/evidence/`](./docs/evidence/).
-* 🧠 **v3.2.0 Smart Routing Engine (`src/adaptive-effort.mjs`)**:
-  * **Three presets (`preset`)**: `'balanced'` (default), `'fast'` (`shortCodingEffort: 'none'`, `deepEffort: 'medium'`), `'deep'` (`shortSimpleEffort: 'none'`, `shortCodingEffort: 'medium'`, `deepEffort: 'high'`); explicit field overrides always take precedence over preset values.
+* 🧠 **v3.2.1 Smart Routing Engine (`src/adaptive-effort.mjs`)**:
+  * **Pure fully automatic routing (zero manual presets)**: Removed `fast`/`balanced`/`deep` presets so `Auto` needs no secondary tier selection (leftover `preset` fields in older `adaptive-effort.json` files are safely ignored; explicit low-level fields like `shortCodingEffort`/`deepEffort` remain honored).
   * **Large-context Turn 1 deep breakout (`kv_long_init_deep`)**: On Turn 1 with large context (`>= cacheProtectTokens`), complex prompts (`score >= 3`) jump directly to `deepEffort` and lock there; simple prompts (`'好的'`, etc.) still keep the safe `low` floor (`kv_long_init_low`).
   * **Human correction self-healing (`user_retry_escalate`)**: On short (≤160 char), unquoted, non-code, non-log follow-ups expressing correction/retry (`不对`, `还是报错`, `still broken`, `didn't work`, `wrong answer`, etc.) inside non-large-isolated sessions locked at `none`/`low`, automatically escalates once to `deepEffort` (bounded by `maxEscalationsPerSession`) and locks at the new tier.
   * **Zero-copy streaming usage telemetry & empirical cache learning**: Wraps auto-routed streams (both `inplace` and `sibling` modes) without cloning or modifying any chunk (`yield chunk`), accurately handles DSH `TokenUsage` where `inputTokens` excludes `cacheReadTokens`/`cacheWriteTokens` (plus OpenAI, DeepSeek, Anthropic, Gemini shapes) via `recordOutcome`, reports `observedCacheHitRate` and heuristic `estimatedSavedReasoningTokens`, and marks `empiricallyShared: true` when `>= 2` cross-effort samples (`inputTokens >= 2048`) average `>= 0.6` cache hit rate.
-* 🎛️ **Composer Quick Pill + Popover + Native Shortcuts + Control Cockpit (`dsh/client.js`, `assets/icon.svg`)**:
-  * Synchronous zero-build, zero-dependency mounting into two real official DSH slots: `conversation.input.right` (compact quick pill & popover immediately left of the model selector) and `plugins.bundle.config` (full dashboard on the plugin detail page). No `/` slash command pollution.
-  * Popover actions (single keys while open: `1`/`2`/`3` switch `fast`/`balanced`/`deep`, `R` clears session locks, `Esc`/outside click closes): 3-preset switcher, one-click current-session `Auto` toggle (via optional `modelDirectories`, hidden on subagent/unsupported models), turn-1 lock toggle, clear session locks, and 1-line live telemetry.
-  * Native customizable shortcuts (editable in **Settings → Shortcuts**): `auto-thinking.cycle-preset` (Desktop: `Ctrl+Shift+E` / `⌘⇧E`; Web Win/macOS: `Ctrl+Alt+E` / `⌘⌥E`) and `auto-thinking.toggle-panel` (Desktop Win/macOS: `Ctrl+Shift+Y` / `⌘⇧Y`; Web Win/macOS: `Ctrl+Alt+Y` / `⌘⌥Y`; Linux defaults left unassigned to satisfy DSH's `bindingIssue` / `isWebBindingAllowed` rules).
-  * Backed by `/dsh-auto-thinking/api` fenced by DSH `connection.requestRejection` (401/403 when present), real loopback `req.socket.remoteAddress`, `Host` (`127.0.0.1` / `localhost` / `[::1]`), `sec-fetch-site !== 'cross-site'`, matching `Origin`, and 16 KB POST limit; `dsh/client.js` silently hides on 401/403/404 or network failure.
+* 📊 **Minimalist Plugin-Page Diagnostics Card (`dsh/client.js`, `assets/icon.svg`)**:
+  * Zero-build, zero-dependency synchronous mount into a single official DSH slot: `plugins.bundle.config` (`key: 'dsh-auto-thinking'`). Zero composer toolbar buttons, zero global shortcuts, zero `react-dom` dependency, and zero `/` slash command pollution.
+  * Displays version/mode/providers, 4-grid live KV telemetry (routed turns, KV locks, observed cache hit rate, auto escalations + heuristic saved tokens), two troubleshooting toggles (`Lock after Turn 1`, `Audit log`), last 5 routing traces, and `Refresh` / `Clear Session Locks` buttons.
+  * Backed by `/dsh-auto-thinking/api` fenced by DSH `connection.requestRejection` (401/403 when present), real loopback `req.socket.remoteAddress`, `Host` (`127.0.0.1` / `localhost` / `[::1]`), `sec-fetch-site !== 'cross-site'`, matching `Origin`, and 16 KB POST limit; rejects removed `preset` payloads with HTTP `400`; `dsh/client.js` silently hides on 401/403/404 or network failure.
 * 🌐 **Opt-In 4-Protocol Proxy (`src/standalone-proxy.mjs`)**: Defaults to **`strictAutoMode = true`** — only requests explicitly opting in via `:auto` suffix, `x-kv-auto: 1`, `?kvAuto=1`, or `effort: 'auto'` are routed. Plain model requests, explicit manual effort/thinking payloads, unknown/non-reasoning models (`gpt-4o`, `gpt-4.1`, etc.), and invalid JSON bodies pass through untouched (`Buffer.compare === 0`).
 * 🔒 **True `lock-after-first-turn` Primary Strategy**: Turn 1 picks the effort bucket; subsequent turns in the same session stay locked regardless of token count (preventing mid-session `high → none → high` cache thrash), unless overridden by an explicit `#tag`, a bounded 2-error tool escalation, or opt-in conservative downshift on a confirmed `cache_shared` upstream.
 * 🧪 **Multi-Trial Alternating KV Probe (`bin/kv-probe.mjs`)**: Tests **both** `low↔high` and `off↔on` transitions over `≥3` alternating trials with fresh cold nonces, places Anthropic `cache_control` on `messages`, uses `max_completion_tokens` for OpenAI Chat reasoning models, and optionally writes the safe config via `--write-config`.
@@ -90,7 +86,7 @@ Modern reasoning models expose thinking-effort controls. In coding agents like *
   ```
 * **DSH Desktop**: Install via **Plugins → Add Plugin** (`github:hollow-flow/dsh-auto-thinking` or local directory) and reload.
 
-After reload, **no duplicate provider groups** are created — simply stay on your existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and open its reasoning effort dropdown to see **`Auto`** alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`). External bridge files on disk (`WorkBuddyBridge/server.mjs`), credentials, and original defaults remain untouched. Audit logging is OFF by default (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` writes rotating 5 MB logs to `~/.dsh/kv-router-dsh.log`). Click the compact preset pill left of the model selector (or use the customizable shortcuts in **Settings → Shortcuts**: Desktop defaults `Ctrl+Shift+Y` / `Ctrl+Shift+E`, macOS `⌘⇧Y` / `⌘⇧E`; Web defaults `Ctrl+Alt+Y` / `Ctrl+Alt+E`, macOS `⌘⌥Y` / `⌘⌥E` — Linux defaults stay unassigned per DSH validation rules) or open the plugin detail page in DSH **Plugins** to monitor live cache telemetry, switch `fast` / `balanced` / `deep` presets, toggle session `Auto`, toggle turn-1 lock & audit logging, or clear session locks.
+After reload, **no duplicate provider groups** are created — simply stay on your existing model (e.g., `WorkBuddy → DeepSeek V4.1 Flash (WorkBuddy)`) and open its reasoning effort dropdown to see **`Auto`** alongside all original options (`Default` / `Off` / `Low` / `High` / `Max`), with zero extra composer buttons or shortcuts added. External bridge files on disk (`WorkBuddyBridge/server.mjs`), credentials, and original defaults remain untouched. Audit logging is OFF by default (`auditLog: true` or `KV_ROUTER_AUDIT_LOG=1` writes rotating 5 MB logs to `~/.dsh/kv-router-dsh.log`). Open the plugin detail page in DSH **Plugins** to inspect live cache telemetry, toggle turn-1 lock or audit logging, or clear session locks.
 
 *(Optional plugin config: `autoLabel` to customize the `'Auto'` option label, `defaultToAuto: true` to make `Auto` default, `auditLog: true` + `maxLogBytes` for audit logs, `mode: 'sibling'` for explicit separate `<Provider> (Auto Effort)` groups, `excludeProviders` / `includeProviders` for provider filtering.)*
 
@@ -106,7 +102,7 @@ Requires **Node.js ≥ 18**, zero `npm install`:
 git clone https://github.com/hollow-flow/dsh-auto-thinking.git
 cd dsh-auto-thinking
 
-# Run full offline suite (235 tests + 635 effort-map fuzz invariants, 0 API cost)
+# Run full offline suite (227 tests + 635 effort-map fuzz invariants, 0 API cost)
 npm test
 
 # Single upstream (STRICT_AUTO_MODE=1 is ON by default!)
@@ -143,7 +139,7 @@ Live results (`repeats=3` alternating order, testing both `low↔high` and `off�
 ## Known Limitations & Coexistence
 
 1. **Runtime adapter wrapping & DSH upgrades**: In-Place Mode wraps existing DSH provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory and reads DSH's internal `llm.adapters` `Map` (it does **not** patch `llm.registerAdapter` and never modifies external bridge files on disk). If a future DSH update renames or hides `llm.adapters`, the plugin logs a warning and stays inactive rather than silently creating duplicate groups; you can explicitly set `mode: 'sibling'` if needed.
-2. **Coexistence with `@liustack/modlens` & external bridges (`WorkBuddyBridge`, etc.)**: In default **In-Place Mode (`v3.2.0`)**, no `*-auto` provider groups are created — baseline 3-phase coexistence (enable → disable → re-enable, archived in [`docs/evidence/`](./docs/evidence/) from v3.1.1) was verified live with `@liustack/modlens` and an untouched original `WorkBuddyBridge/server.mjs`.
+2. **Coexistence with `@liustack/modlens` & external bridges (`WorkBuddyBridge`, etc.)**: In default **In-Place Mode (`v3.2.1`)**, no `*-auto` provider groups are created — baseline 3-phase coexistence (enable → disable → re-enable, archived in [`docs/evidence/`](./docs/evidence/) from v3.1.1) was verified live with `@liustack/modlens` and an untouched original `WorkBuddyBridge/server.mjs`.
 3. **Disabling/uninstalling after selecting `Auto`**: Original providers and new chats keep working immediately after disable. However, resuming an *already-persisted* `Auto` session without switching its effort selector will trigger DSH's `UNSUPPORTED_REASONING_EFFORT` until you switch that session back to `Default`/`Low`/`High` (and run `node bin/kv-router-reset.mjs --apply` to clean `cordis.patch.yml`).
 4. **Proxy mode without explicit session headers**: Without `x-session-id`, `prompt_cache_key`, or `previous_response_id`, session keys fall back to hashing `(provider, model, system, firstUser)` plus a message-length collision guard. Use the native DSH plugin (which reads `options.sessionId`) or send `x-session-id` for strict isolation.
 5. **Vendor API verification scope**: Official OpenAI, Anthropic, Google Gemini, GLM, and Qwen rules are implemented against published API documentation and covered by offline unit/loopback tests, not live-billed API calls from this repo's CI. Run `kv-probe` and test on a non-production prompt before deploying on a new vendor endpoint.
@@ -171,9 +167,9 @@ Natural-language triggers (`深度思考`, `认真分析`, `关闭思考`, etc.)
 ```text
 assets/icon.svg                    Minimalist vector icon for DSH plugin storefront
 dsh/index.js                       Native zero-dep DSH Cordis plugin (inplace/sibling + loopback/auth API + usage side-channel)
-dsh/client.js                      Zero-build, zero-dep composer quick pill, popover, shortcuts & plugin cockpit
+dsh/client.js                      Zero-build, zero-dep plugin-page telemetry & diagnostics card (plugins.bundle.config only)
 cordis.patch.yml                   DSH bundle manifest (portable, zero absolute paths)
-src/adaptive-effort.mjs            Core v3.2.0 router (presets, kv_long_init_deep, user_retry_escalate, telemetry)
+src/adaptive-effort.mjs            Core v3.2.1 router (kv_long_init_deep, user_retry_escalate, telemetry; no manual presets)
 src/effort-map.mjs                 Logical tier -> upstream-declared legal effort clamp (635 fuzz invariants)
 src/phase-router.mjs               Unified tool-error normalizer + call_id dedup + gated phase state machine
 src/provider-adapters.mjs          4-protocol adapter (OpenAI Chat/Responses, Anthropic, Gemini, GLM/Qwen/Model-Pair)
@@ -183,9 +179,9 @@ bin/kv-probe.mjs                   CLI wrapper with --repeats and --write-config
 bin/kv-router-reset.mjs            Safe backup & cleanup helper for persisted reasoningEffort: auto
 skills/dsh-auto-thinking/          Standard Agent Skill (SKILL.md)
 rules/AGENTS.md                    Companion prompt-layer anti-overthinking guidelines
-tests/v3-suite.test.mjs            156 unit, adversarial, plugin, client UI/shortcuts & HTTP loopback tests (+ 635 fuzz)
+tests/v3-suite.test.mjs            148 unit, adversarial, plugin, plugin-card & HTTP loopback tests (+ 635 fuzz)
 tests/router.test.mjs              28 classifier & lock-after-first-turn regression tests
-tests/repro-v301.test.mjs          51 regression tests covering R1–R7, Y1–Y11, v3.1.x & v3.2.0 suites
+tests/repro-v301.test.mjs          51 regression tests covering R1–R7, Y1–Y11, v3.1.x & v3.2.1 suites
 ```
 
 ---

@@ -1536,7 +1536,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 1. /healthz
     const hz = await (await fetch(`${pBase}/healthz`)).json()
     assert.equal(hz.ok, true)
-    assert.equal(hz.version, 'v3.2.0')
+    assert.equal(hz.version, 'v3.2.1')
 
     // 2. Byte-identical passthrough in strictAutoMode (no :auto suffix)
     const rawExact = Buffer.from(
@@ -1599,7 +1599,7 @@ test('[proxy-e2e] live HTTP loopback proxy forwards OpenAI/Responses/Anthropic/G
     // 7. Telemetry snapshot at /v1/adaptive (exact count of 3 routed :auto requests; manual passthrough bypassed router)
     const snap = await (await fetch(`${pBase}/v1/adaptive`)).json()
     assert.equal(snap.ok, true)
-    assert.equal(snap.version, 'v3.2.0')
+    assert.equal(snap.version, 'v3.2.1')
     assert.equal(snap.stats.total, 3)
   } finally {
     proxy.close()
@@ -1919,7 +1919,7 @@ test('[gating-3] cordis.patch.yml is portable (zero absolute paths) & package.js
 
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-auto-thinking')
-  assert.equal(pkg.version, '3.2.0')
+  assert.equal(pkg.version, '3.2.1')
   assert.equal(pkg.icon, 'assets/icon.svg')
   assert.equal(pkg.exports?.['./client'], './dsh/client.js')
   assert.deepEqual(pkg.dsh?.client, { inject: [], platform: 'web', immediately: true })
@@ -1953,9 +1953,9 @@ test('[bonus] restoreUpstreamSource preserves ES #private-field class instance i
 })
 
 // ============================================================================
-// 14. v3.2.0 STAGE-1 REWORK REGRESSION TESTS (TOKENUSAGE, SECURITY, HOT RELOAD, CLIENT UI & SHORTCUTS)
+// 14. v3.2.1 MINIMALIST REGRESSION TESTS (TOKENUSAGE, SECURITY, HOT RELOAD, PLUGIN-PAGE CARD ONLY)
 // ============================================================================
-test('[v3.2.0-rework] DSH TokenUsage hit rate (98% & 100% zero-uncached chunk) + sibling auto_routed usage telemetry', async () => {
+test('[v3.2.1] DSH TokenUsage hit rate (98% & 100% zero-uncached chunk) + sibling auto_routed usage telemetry', async () => {
   const r = createAdaptiveRouter(null)
   // Real DSH TokenUsage: inputTokens=200 (uncached), cacheReadTokens=9800 -> total=10000, hitRate=0.98
   const o1 = r.recordOutcome({
@@ -1982,8 +1982,7 @@ test('[v3.2.0-rework] DSH TokenUsage hit rate (98% & 100% zero-uncached chunk) +
   // Sibling mode auto_routed stream wraps usage side-channel telemetry (including inputTokens: 0, cacheReadTokens > 0)
   const { ctx, llm, addUpstream } = createMockDshRuntime()
   const adapters = llm.adapters
-  const origAdd = addUpstream
-  origAdd('wb-sib', 'WB Sibling', [
+  addUpstream('wb-sib', 'WB Sibling', [
     {
       id: 'ds-v4',
       name: 'DS V4',
@@ -2019,8 +2018,7 @@ test('[v3.2.0-rework] DSH TokenUsage hit rate (98% & 100% zero-uncached chunk) +
   handle()
 })
 
-test('[v3.2.0-rework] loopback socket remoteAddress + DSH connection.requestRejection 401/403 fence', async () => {
-  // Unit checks on isTrustedLoopbackRequest
+test('[v3.2.1] loopback socket remoteAddress + DSH connection.requestRejection 401/403 fence', async () => {
   assert.equal(isTrustedLoopbackRequest({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3000' } }), true)
   assert.equal(isTrustedLoopbackRequest({ socket: { remoteAddress: '::1' }, headers: { host: '[::1]:3000' } }), true)
   assert.equal(isTrustedLoopbackRequest({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: { host: 'localhost:3000' } }), true)
@@ -2029,7 +2027,6 @@ test('[v3.2.0-rework] loopback socket remoteAddress + DSH connection.requestReje
   assert.equal(isTrustedLoopbackRequest({ headers: { host: '127.0.0.1:3000' } }), false)
   assert.equal(isTrustedLoopbackRequest({ socket: { remoteAddress: '127.999.0.1' }, headers: { host: '127.0.0.1:3000' } }), false)
 
-  // Integration check on /dsh-auto-thinking/api with connection.requestRejection
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-auth-fence-'))
   try {
     let registeredRoute = null
@@ -2047,7 +2044,7 @@ test('[v3.2.0-rework] loopback socket remoteAddress + DSH connection.requestReje
       inject: (_svcs, cb) => cb(mockCtx),
     }
     applyDshPlugin(mockCtx, { configDir: tmpDir })
-    assert.equal(registeredCmd, null, 'v3.2.0 rework MUST NOT register /thinking slash command!')
+    assert.equal(registeredCmd, null, 'MUST NOT register /thinking slash command!')
 
     const callRoute = async (remoteAddress, host = '127.0.0.1:3000') => {
       const req = Readable.from([])
@@ -2061,23 +2058,19 @@ test('[v3.2.0-rework] loopback socket remoteAddress + DSH connection.requestReje
       return { status, body: raw ? JSON.parse(raw) : null }
     }
 
-    // 1. connection.requestRejection -> 401 blocks even valid loopback socket
     assert.equal((await callRoute('127.0.0.1')).status, 401)
-    // 2. connection.requestRejection -> 403 blocks
     rejectionResult = 403
     assert.equal((await callRoute('127.0.0.1')).status, 403)
-    // 3. Even when connection.requestRejection allows (undefined), LAN socket spoofing Host: 127.0.0.1 is blocked with 403!
     rejectionResult = undefined
     assert.equal((await callRoute('192.168.1.99', '127.0.0.1:3000')).status, 403)
     assert.equal((await callRoute(undefined, '127.0.0.1:3000')).status, 403)
-    // 4. Auth allowed + true loopback socket -> 200
     assert.equal((await callRoute('127.0.0.1', '127.0.0.1:3000')).status, 200)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
 
-test('[v3.2.0-rework] same-byte-size same-millisecond hot reload (fast <-> deep via reloadConfig)', async () => {
+test('[v3.2.1] POST /dsh-auto-thinking/api rejects preset (400), same-ms hot reload works & legacy preset ignored', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-hotreload-'))
   try {
     let registeredRoute = null
@@ -2089,8 +2082,8 @@ test('[v3.2.0-rework] same-byte-size same-millisecond hot reload (fast <-> deep 
     }
     applyDshPlugin(mockCtx, { configDir: tmpDir })
 
-    const postPreset = async (preset) => {
-      const req = Readable.from([Buffer.from(JSON.stringify({ preset }), 'utf8')])
+    const postJson = async (payload) => {
+      const req = Readable.from([Buffer.from(JSON.stringify(payload), 'utf8')])
       req.method = 'POST'
       req.socket = { remoteAddress: '127.0.0.1' }
       req.headers = { host: '127.0.0.1:3000' }
@@ -2101,408 +2094,53 @@ test('[v3.2.0-rework] same-byte-size same-millisecond hot reload (fast <-> deep 
       return { status, json: JSON.parse(raw) }
     }
 
-    const r1 = await postPreset('fast')
-    const r2 = await postPreset('deep')
+    // 1. Removed preset field must return HTTP 400 JSON error
+    for (const badPreset of ['fast', 'balanced', 'deep', 'invalid']) {
+      const res = await postJson({ preset: badPreset })
+      assert.equal(res.status, 400, 'POST with preset must return 400')
+      assert.match(String(res.json.error || ''), /preset/i)
+    }
+
+    // 2. Toggle lockAfterFirstTurn & auditLog with pinned mtime (bypass statSync cache via reloadConfig)
+    const r1 = await postJson({ lockAfterFirstTurn: false, auditLog: true })
     assert.equal(r1.status, 200)
-    assert.equal(r1.json.config.preset, 'fast')
-    assert.equal(r2.status, 200)
-    assert.equal(r2.json.config.preset, 'deep')
-    // Pin exact identical mtime/size on disk to prove reloadConfig() bypasses statSync cache!
+    assert.equal(r1.json.version, '3.2.1')
+    assert.equal('preset' in r1.json.config, false)
+    assert.equal(r1.json.config.lockAfterFirstTurn, false)
+    assert.equal(r1.json.config.auditLog, true)
+
     const cfgPath = path.join(tmpDir, 'adaptive-effort.json')
     const stBefore = fs.statSync(cfgPath)
-    const rFast = await postPreset('fast')
+    const r2 = await postJson({ lockAfterFirstTurn: true, auditLog: false })
     fs.utimesSync(cfgPath, stBefore.atime, stBefore.mtime)
-    const rDeepAgain = await postPreset('deep')
-    assert.equal(rFast.json.config.preset, 'fast')
-    assert.equal(rDeepAgain.json.config.preset, 'deep')
-    assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).preset, 'deep')
+    const r3 = await postJson({ lockAfterFirstTurn: false, auditLog: true })
+    assert.equal(r2.json.config.lockAfterFirstTurn, true)
+    assert.equal(r2.json.config.auditLog, false)
+    assert.equal(r3.json.config.lockAfterFirstTurn, false)
+    assert.equal(r3.json.config.auditLog, true)
+    assert.equal('preset' in JSON.parse(fs.readFileSync(cfgPath, 'utf8')), false)
+
+    // 3. Legacy adaptive-effort.json containing "preset": "fast" is safely ignored and scrubbed on next save
+    fs.writeFileSync(cfgPath, JSON.stringify({ preset: 'fast', lockAfterFirstTurn: true }), 'utf8')
+    const router = createAdaptiveRouter(tmpDir)
+    assert.equal('preset' in router.getConfig(), false)
+    assert.equal(router.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'low')
+    assert.equal(
+      router.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+      'high',
+    )
+    const rScrub = await postJson({ lockAfterFirstTurn: false })
+    assert.equal(rScrub.status, 200)
+    assert.equal(rScrub.json.config.lockAfterFirstTurn, false)
+    const persistedAfterScrub = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+    assert.equal(Object.hasOwn(persistedAfterScrub, 'preset'), false, 'saving toggle must delete residual preset key')
+    assert.equal(persistedAfterScrub.lockAfterFirstTurn, false)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
 
-test('[v3.2.0-rework] dsh/client.js sync slot mounting, no settings.plugin.item, shortcuts lifecycle, popover keys & silent hide', async () => {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const clientCode = fs.readFileSync(path.join(repoRoot, 'dsh', 'client.js'), 'utf8')
-  const ID_RE = /^[a-z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*)+$/u
-
-  // Tiny deterministic React mock capturing element trees, effects, and doc listeners
-  const createReactMock = () => {
-    const Fragment = Symbol('Fragment')
-    const hooks = []
-    let cursor = 0
-    const effects = []
-    const createElement = (type, props, ...children) => ({ type, props: props || {}, children })
-    const useState = (init) => {
-      const idx = cursor++
-      if (!(idx in hooks)) hooks[idx] = typeof init === 'function' ? init() : init
-      const set = (v) => { hooks[idx] = typeof v === 'function' ? v(hooks[idx]) : v }
-      return [hooks[idx], set]
-    }
-    const useRef = (init) => {
-      const idx = cursor++
-      if (!(idx in hooks)) hooks[idx] = { current: init }
-      return hooks[idx]
-    }
-    const useCallback = (fn) => fn
-    const useMemo = (fn) => fn()
-    const useSyncExternalStore = (_sub, getSnap) => getSnap()
-    const useEffect = (fn, deps) => {
-      const idx = cursor++
-      const prev = hooks[idx]
-      const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i])
-      if (changed) {
-        if (prev?.clean) prev.clean()
-        const clean = fn()
-        hooks[idx] = { deps, clean: typeof clean === 'function' ? clean : null }
-        effects.push(hooks[idx])
-      }
-    }
-    const render = (Comp, props) => {
-      cursor = 0
-      return Comp(props)
-    }
-    const cleanup = () => {
-      for (const e of effects) {
-        if (e.clean) { e.clean(); e.clean = null }
-      }
-    }
-    return { Fragment, createElement, useState, useRef, useCallback, useMemo, useSyncExternalStore, useEffect, render, cleanup }
-  }
-
-  const findNodes = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out
-    if (Array.isArray(node)) { for (const c of node) findNodes(c, pred, out); return out }
-    if (pred(node)) out.push(node)
-    if (node.children) findNodes(node.children, pred, out)
-    return out
-  }
-
-  const mountClient = ({
-    fetchImpl,
-    runtime = 'desktop',
-    platform = 'windows',
-    describeBindingImpl = () => ({ issue: null, conflicts: [] }),
-    modelDir = null,
-    subagentAddress = () => undefined,
-  }) => {
-    let loadedMod = null
-    const slotRegistrations = []
-    const registeredShortcuts = []
-    const shortcutDisposers = []
-    const ctxEffects = []
-    const catalogListeners = new Set()
-    const catalogRows = []
-    const prevWindow = globalThis.window
-    const prevFetch = globalThis.fetch
-    const prevDoc = globalThis.document
-    const docListeners = new Map()
-    globalThis.window = { __ModuleLoader__: { load: (def) => { loadedMod = def } } }
-    globalThis.fetch = fetchImpl
-    globalThis.document = {
-      documentElement: { lang: 'zh-CN' },
-      addEventListener: (ev, fn) => {
-        if (!docListeners.has(ev)) docListeners.set(ev, new Set())
-        docListeners.get(ev).add(fn)
-      },
-      removeEventListener: (ev, fn) => docListeners.get(ev)?.delete(fn),
-    }
-
-    const react = createReactMock()
-    const req = (id) => {
-      if (id === 'react') return react
-      throw new Error(`Unexpected require: ${id}`)
-    }
-    new Function(clientCode)()
-    const exports = loadedMod.factory(req)
-    const shortcutsSvc = {
-      runtime,
-      platform,
-      describeBinding: describeBindingImpl,
-      catalog: {
-        getSnapshot: () => catalogRows,
-        subscribe: (fn) => { catalogListeners.add(fn); return () => catalogListeners.delete(fn) },
-      },
-      register(cmd) {
-        registeredShortcuts.push(cmd)
-        const off = () => { off.disposed = true }
-        off.disposed = false
-        shortcutDisposers.push(off)
-        return off
-      },
-    }
-    const ctx = {
-      effect(fn) {
-        const clean = fn()
-        if (typeof clean === 'function') ctxEffects.push(clean)
-      },
-      inject(svcs, cb) {
-        if (svcs.includes('slots')) {
-          cb({
-            slots: {
-              inject: (_name, genFn) => { for (const _ of genFn()) {} },
-              register: (meta, Comp) => { slotRegistrations.push({ meta, Comp }); return () => {} },
-            },
-          })
-        } else if (svcs.includes('shortcuts')) {
-          cb({
-            shortcuts: shortcutsSvc,
-            effect(fn) {
-              const clean = fn()
-              if (typeof clean === 'function') ctxEffects.push(clean)
-            },
-          })
-        } else if (svcs.includes('modelDirectories') && modelDir) {
-          cb({
-            modelDirectories: { directoryFor: () => modelDir },
-            sessions: { subagentAddress },
-            effect(fn) {
-              const clean = fn()
-              if (typeof clean === 'function') ctxEffects.push(clean)
-            },
-          })
-        }
-      },
-    }
-    exports.apply(ctx)
-    return {
-      exports,
-      react,
-      slotRegistrations,
-      registeredShortcuts,
-      shortcutDisposers,
-      ctxEffects,
-      docListeners,
-      restore() {
-        react.cleanup()
-        for (const fn of ctxEffects) fn()
-        globalThis.window = prevWindow
-        globalThis.fetch = prevFetch
-        globalThis.document = prevDoc
-      },
-    }
-  }
-
-  // 1. Synchronous registration BEFORE fetch resolves + zero settings.plugin.item
-  let resolveFetch = null
-  const pendingPayload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 4, cacheProtected: 2, escalations: 1, recent: [{ model: 'ds', to: 'low', reason: 'test' }] }, telemetry: { totalSamples: 1, observedCacheHitRate: 0.9, totalCachedTokens: 900, totalInputTokens: 1000 } },
-  }
-  const posted = []
-  let currentPreset = 'balanced'
-  const makeFetchResponse = (body) => ({ status: 200, ok: true, json: async () => body })
-  let dirState = {
-    current: { provider: 'wb', model: 'ds', reasoningEffort: 'high' },
-    groups: [
-      {
-        id: 'wb',
-        models: [{ id: 'ds', reasoning: { efforts: [{ id: 'auto', name: 'Auto' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }],
-      },
-    ],
-  }
-  const selectedCalls = []
-  const modelDir = {
-    store: { getSnapshot: () => dirState, subscribe: () => () => {} },
-    select: async (sel) => { selectedCalls.push(sel); dirState = { ...dirState, current: sel } },
-  }
-
-  const m1 = mountClient({
-    modelDir,
-    fetchImpl: (url, opts) => {
-      if (opts?.method === 'POST') {
-        const body = JSON.parse(opts.body)
-        posted.push(body)
-        if (body.preset) currentPreset = body.preset
-        return Promise.resolve(makeFetchResponse({ ...pendingPayload, config: { ...pendingPayload.config, preset: currentPreset } }))
-      }
-      if (resolveFetch === null) {
-        return new Promise((resolve) => { resolveFetch = () => resolve(makeFetchResponse(pendingPayload)) })
-      }
-      return Promise.resolve(makeFetchResponse({ ...pendingPayload, config: { ...pendingPayload.config, preset: currentPreset } }))
-    },
-  })
-  try {
-    // Slots MUST be mounted synchronously while GET /api is still pending!
-    assert.deepEqual(
-      m1.slotRegistrations.map((r) => `${r.meta.name}:${r.meta.key || r.meta.id}`).sort(),
-      ['conversation.input.right:dsh-auto-thinking-quick', 'plugins.bundle.config:dsh-auto-thinking'],
-    )
-    assert.equal(m1.slotRegistrations.some((r) => r.meta.name === 'settings.plugin.item'), false)
-    assert.equal(m1.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').meta.order, 50)
-
-    // Shortcuts IDs, defaults & zero web:linux / desktop:linux KeyY hazard
-    assert.deepEqual(m1.registeredShortcuts.map((s) => s.id), ['auto-thinking.cycle-preset', 'auto-thinking.toggle-panel'])
-    for (const cmd of m1.registeredShortcuts) {
-      assert.match(cmd.id, ID_RE)
-      assert.equal('web:linux' in cmd.defaults, false, 'MUST NOT set web:linux default')
-      assert.deepEqual(cmd.regions, ['page', 'editable'])
-      assert.deepEqual(cmd.modals, [])
-    }
-    const panelCmd = m1.registeredShortcuts[1]
-    assert.equal('desktop:linux' in panelCmd.defaults, false, 'desktop:linux KeyY MUST be omitted (DSH marks Ctrl+Shift+Y reserved on Linux)')
-
-    // Resolve initial GET (microtask ticks so Promise.resolve().then(doFetch) runs first)
-    await Promise.resolve()
-    await Promise.resolve()
-    assert.equal(typeof resolveFetch, 'function', 'initial GET probe should have been dispatched')
-    resolveFetch()
-    await new Promise((r) => setTimeout(r, 15))
-
-    // Cycle shortcut: balanced -> deep -> fast -> balanced
-    const cycleCmd = m1.registeredShortcuts[0]
-    for (const expected of ['deep', 'fast', 'balanced']) {
-      const res = cycleCmd.resolve()
-      assert.equal(res.status, 'handled')
-      res.run()
-      await new Promise((r) => setTimeout(r, 10))
-      assert.equal(posted.at(-1).preset, expected)
-    }
-
-    // Open popover via shortcut and test QuickButton rendering + single-key 1/2/3/R/Esc + session Auto toggle
-    const QuickComp = m1.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    panelCmd.resolve().run()
-    let tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    const buttons = findNodes(tree, (n) => n.type === 'button')
-    const pillBtn = buttons.find((b) => b.props['aria-haspopup'] === 'dialog')
-    assert.ok(pillBtn)
-    let prevented = false
-    pillBtn.props.onMouseDown({ preventDefault: () => { prevented = true } })
-    assert.equal(prevented, true, 'pill button onMouseDown must preserve composer focus')
-
-    // Click session Auto toggle button -> selects reasoningEffort: 'auto'
-    const autoBtn = buttons.find((b) => b.children.some((c) => typeof c === 'string' && c.includes('开启 Auto')))
-    assert.ok(autoBtn, 'session Auto toggle button should be visible for model supporting auto')
-    autoBtn.props.onClick()
-    assert.deepEqual(selectedCalls.at(-1), { provider: 'wb', model: 'ds', reasoningEffort: 'auto' })
-
-    // Re-render and click again -> restores origDefault ('high')
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    const autoOffBtn = findNodes(tree, (n) => n.type === 'button').find((b) => b.children.some((c) => typeof c === 'string' && c.includes('切回默认')))
-    assert.ok(autoOffBtn)
-    autoOffBtn.props.onClick()
-    assert.deepEqual(selectedCalls.at(-1), { provider: 'wb', model: 'ds', reasoningEffort: 'high' })
-
-    // Single-key shortcuts while popover is open: '1' -> fast (auto-closes), 'R' -> clearSessions (auto-closes), 'Escape' -> close
-    let keyListeners = [...(m1.docListeners.get('keydown') || [])]
-    assert.equal(keyListeners.length, 1)
-    keyListeners[0]({ key: '1', preventDefault() {} })
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(posted.at(-1).preset, 'fast')
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    assert.equal(findNodes(tree, (n) => n.props?.role === 'dialog').length, 0, 'pressing 1 should close popover immediately')
-    assert.equal((m1.docListeners.get('keydown') || new Set()).size, 0, 'listeners should detach on auto-close')
-
-    panelCmd.resolve().run()
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    keyListeners = [...(m1.docListeners.get('keydown') || [])]
-    assert.equal(keyListeners.length, 1)
-    keyListeners[0]({ key: 'R', shiftKey: true, preventDefault() {} })
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(posted.at(-1).action, 'clearSessions')
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    assert.equal(findNodes(tree, (n) => n.props?.role === 'dialog').length, 0, 'pressing R should close popover immediately')
-
-    panelCmd.resolve().run()
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    keyListeners = [...(m1.docListeners.get('keydown') || [])]
-    assert.equal(keyListeners.length, 1)
-    keyListeners[0]({ key: 'Escape', preventDefault() {} })
-    tree = m1.react.render(QuickComp, { sessionId: 'sess-1' })
-    assert.equal(findNodes(tree, (n) => n.props?.role === 'dialog').length, 0)
-  } finally {
-    m1.restore()
-  }
-  // Confirm disposers ran on unmount!
-  assert.equal(m1.shortcutDisposers.every((d) => d.disposed), true)
-
-  // 2. Conflict pre-check strips conflicting current-platform default without throwing
-  const mConflict = mountClient({
-    describeBindingImpl: (b) => (b.code === 'KeyE' ? { issue: null, conflicts: ['other.cmd'] } : { issue: null, conflicts: [] }),
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => pendingPayload }),
-  })
-  try {
-    assert.equal('desktop:windows' in mConflict.registeredShortcuts[0].defaults, false)
-    assert.equal('desktop:windows' in mConflict.registeredShortcuts[1].defaults, true)
-  } finally {
-    mConflict.restore()
-  }
-
-  // 3. Subagent sessions MUST hide the session Auto toggle button
-  const mSub = mountClient({
-    modelDir,
-    subagentAddress: () => ({ id: 'sub-1' }),
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => pendingPayload }),
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickSub = mSub.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    mSub.registeredShortcuts[1].resolve().run()
-    const subTree = mSub.react.render(QuickSub, { sessionId: 'sub-sess' })
-    const subAutoBtn = findNodes(subTree, (n) => n.type === 'button').find((b) =>
-      b.children.some((c) => typeof c === 'string' && (c.includes('开启 Auto') || c.includes('切回默认'))),
-    )
-    assert.equal(subAutoBtn, undefined, 'subagent session must hide session Auto toggle button')
-  } finally {
-    mSub.restore()
-  }
-
-  // 4. 401/403/404 and network errors set hidden=true so components return null silently
-  for (const mode of [401, 403, 404, 'throw']) {
-    const mHidden = mountClient({
-      fetchImpl: () =>
-        mode === 'throw'
-          ? Promise.reject(new Error('offline'))
-          : Promise.resolve({ status: mode, ok: false, json: async () => ({}) }),
-    })
-    try {
-      await new Promise((r) => setTimeout(r, 15))
-      const Card = mHidden.slotRegistrations.find((r) => r.meta.name === 'plugins.bundle.config').Comp
-      const Quick = mHidden.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-      assert.equal(mHidden.react.render(Card, {}), null)
-      assert.equal(mHidden.react.render(Quick, { sessionId: 's1' }), null)
-      assert.equal(mHidden.registeredShortcuts[0].resolve().status, 'pass')
-    } finally {
-      mHidden.restore()
-    }
-  }
-
-  // 4. Real DSH protocol.js validation: every declared default passes normalizeBinding + bindingIssue + isWebBindingAllowed
-  const dshProtoUrl = 'file:///D:/DSH/node_modules/@deepseek-ai/dsh-client-shortcuts/lib/protocol.js'
-  if (fs.existsSync('D:/DSH/node_modules/@deepseek-ai/dsh-client-shortcuts/lib/protocol.js')) {
-    const proto = await import(dshProtoUrl)
-    const mProto = mountClient({ fetchImpl: async () => ({ status: 200, ok: true, json: async () => pendingPayload }) })
-    try {
-      for (const cmd of mProto.registeredShortcuts) {
-        for (const [profile, binding] of Object.entries(cmd.defaults)) {
-          const [rt, pl] = profile.split(':')
-          const norm = proto.normalizeBinding(binding, pl)
-          assert.equal(proto.bindingIssue(norm, rt, pl), null, `${cmd.id} failed bindingIssue on ${profile}`)
-          if (rt === 'web') assert.equal(proto.isWebBindingAllowed(norm, pl), true, `${cmd.id} failed isWebBindingAllowed on ${profile}`)
-        }
-      }
-    } finally {
-      mProto.restore()
-    }
-  }
-})
-
-// ============================================================================
-// 15. v3.2.0 FINAL UI POLISH REGRESSION TESTS (FOCUS, SHORTCUTS, THEME, MULTI-INSTANCE, RELATIVE API)
-// ============================================================================
-function createMultiInstanceClientHarness({
-  fetchImpl,
-  registerImpl,
-  injectHandlers = {},
-  windowOverrides = {},
-  documentOverrides = {},
-  reactDom = null,
-  onStoreChange = null,
-} = {}) {
+function createClientCardHarness({ fetchImpl, injectHandlers = {}, documentOverrides = {}, onStoreChange = null } = {}) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const clientCode = fs.readFileSync(path.join(repoRoot, 'dsh', 'client.js'), 'utf8')
   const Fragment = Symbol('Fragment')
@@ -2520,26 +2158,12 @@ function createMultiInstanceClientHarness({
     const set = (v) => { f.hooks[idx] = typeof v === 'function' ? v(f.hooks[idx]) : v }
     return [f.hooks[idx], set]
   }
-  const useRef = (init) => {
-    const f = activeFiber
-    const idx = f.cursor++
-    if (!(idx in f.hooks)) f.hooks[idx] = { current: init }
-    return f.hooks[idx]
-  }
   const useCallback = (fn, deps) => {
     const f = activeFiber
     const idx = f.cursor++
     const prev = f.hooks[idx]
     const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i])
     if (changed) f.hooks[idx] = { deps, value: fn }
-    return f.hooks[idx].value
-  }
-  const useMemo = (fn, deps) => {
-    const f = activeFiber
-    const idx = f.cursor++
-    const prev = f.hooks[idx]
-    const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i])
-    if (changed) f.hooks[idx] = { deps, value: fn() }
     return f.hooks[idx].value
   }
   const useSyncExternalStore = (sub, getSnap) => {
@@ -2570,15 +2194,14 @@ function createMultiInstanceClientHarness({
     const changed = !prev || !deps || deps.some((d, i) => d !== prev.deps[i])
     if (changed) f.pendingEffects.push({ idx, fn, deps, prevClean: prev?.clean || null })
   }
-  const react = { Fragment, createElement, useState, useRef, useCallback, useMemo, useSyncExternalStore, useEffect }
-  const render = (key, Comp, props, attachRefs) => {
+  const react = { Fragment, createElement, useState, useCallback, useSyncExternalStore, useEffect }
+  const render = (key, Comp, props) => {
     const f = ensureFiber(key)
     f.cursor = 0
     f.pendingEffects = []
     activeFiber = f
     const tree = Comp(props)
     activeFiber = null
-    if (typeof attachRefs === 'function') attachRefs(tree)
     for (const pe of f.pendingEffects) {
       if (pe.prevClean) pe.prevClean()
       const clean = pe.fn()
@@ -2595,65 +2218,27 @@ function createMultiInstanceClientHarness({
     }
     fibers.delete(key)
   }
-  const findAll = (node, pred, out = []) => {
-    if (!node || typeof node !== 'object') return out
-    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, out); return out }
-    if (pred(node)) out.push(node)
-    if (node.children) findAll(node.children, pred, out)
-    return out
-  }
 
   let loadedMod = null
   const prevWindow = globalThis.window
   const prevFetch = globalThis.fetch
   const prevDoc = globalThis.document
-  const docListeners = new Map()
-  const winListeners = new Map()
   const slotRegistrations = []
-  const registeredShortcuts = []
+  const injectedServices = []
   const ctxEffects = []
 
-  globalThis.window = {
-    __ModuleLoader__: { load: (def) => { loadedMod = def } },
-    innerWidth: 1280,
-    innerHeight: 800,
-    addEventListener: (ev, fn) => {
-      if (!winListeners.has(ev)) winListeners.set(ev, new Set())
-      winListeners.get(ev).add(fn)
-    },
-    removeEventListener: (ev, fn) => winListeners.get(ev)?.delete(fn),
-    ...windowOverrides,
-  }
+  globalThis.window = { __ModuleLoader__: { load: (def) => { loadedMod = def } } }
   globalThis.fetch = fetchImpl
   globalThis.document = {
     documentElement: { lang: 'zh-CN' },
-    activeElement: null,
-    addEventListener: (ev, fn) => {
-      if (!docListeners.has(ev)) docListeners.set(ev, new Set())
-      docListeners.get(ev).add(fn)
-    },
-    removeEventListener: (ev, fn) => docListeners.get(ev)?.delete(fn),
     ...documentOverrides,
   }
 
   new Function(clientCode)()
   const exports = loadedMod.factory((id) => {
     if (id === 'react') return react
-    if (id === 'react-dom' && reactDom) return reactDom
-    throw new Error(`Unexpected require: ${id}`)
+    throw new Error('Unexpected require: ' + id)
   })
-
-  const shortcutsSvc = {
-    runtime: 'desktop',
-    platform: 'windows',
-    describeBinding: () => ({ issue: null, conflicts: [] }),
-    catalog: { getSnapshot: () => [], subscribe: () => () => {} },
-    register(cmd) {
-      if (typeof registerImpl === 'function') return registerImpl(cmd, registeredShortcuts)
-      registeredShortcuts.push(cmd)
-      return () => {}
-    },
-  }
 
   const ctx = {
     effect(fn) {
@@ -2661,6 +2246,7 @@ function createMultiInstanceClientHarness({
       if (typeof clean === 'function') ctxEffects.push(clean)
     },
     inject(svcs, cb) {
+      injectedServices.push(...svcs)
       const key = svcs.join(',')
       if (injectHandlers[key]) {
         injectHandlers[key](cb, ctxEffects)
@@ -2673,31 +2259,17 @@ function createMultiInstanceClientHarness({
             register: (meta, Comp) => { slotRegistrations.push({ meta, Comp }); return () => {} },
           },
         })
-      } else if (svcs.includes('shortcuts')) {
-        cb({
-          shortcuts: shortcutsSvc,
-          effect(fn) {
-            const clean = fn()
-            if (typeof clean === 'function') ctxEffects.push(clean)
-          },
-        })
       }
     },
   }
-
   exports.apply(ctx)
   return {
     exports,
     clientCode,
     slotRegistrations,
-    registeredShortcuts,
-    docListeners,
-    winListeners,
+    injectedServices,
     render,
     unmount,
-    findAll,
-    getDoc: () => globalThis.document,
-    getWin: () => globalThis.window,
     restore() {
       for (const k of [...fibers.keys()]) unmount(k)
       for (const fn of ctxEffects) fn()
@@ -2708,675 +2280,175 @@ function createMultiInstanceClientHarness({
   }
 }
 
-test('[v3.2.0-polish] focus save/restore & external editable typing guard (zero swallow, busy/shiftKey/repeat/IME filters)', async () => {
+test('[v3.2.1] dsh/client.js mounts ONLY plugins.bundle.config synchronously, zero presets/shortcuts/pill, silent hide', async () => {
+  const seenUrls = []
   const payload = {
     ok: true,
-    version: '3.2.0',
+    version: '3.2.1',
     mode: 'inplace',
     providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 2, cacheProtected: 1, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
+    config: { lockAfterFirstTurn: true, auditLog: false, autoLabel: 'SmartThink' },
+    snapshot: {
+      stats: { total: 3, cacheProtected: 2, escalations: 1, recent: [{ ts: 1, model: 'ds-v4', to: 'low', reason: 'coding' }] },
+      telemetry: { totalSamples: 1, observedCacheHitRate: 0.9, totalCachedTokens: 900, totalInputTokens: 1000, estimatedSavedReasoningTokens: 2080 },
+    },
   }
-  const posted = []
-  let pendingPostResolve = null
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: (_url, opts) => {
-      if (opts?.method === 'POST') {
-        posted.push(JSON.parse(opts.body))
-        if (pendingPostResolve === 'hold') {
-          return new Promise((resolve) => {
-            pendingPostResolve = () => resolve({ status: 200, ok: true, json: async () => payload })
-          })
-        }
-        return Promise.resolve({ status: 200, ok: true, json: async () => payload })
+  let resolveFetch = null
+  const h = createClientCardHarness({
+    fetchImpl: (url) => {
+      seenUrls.push(url)
+      if (resolveFetch === null) {
+        return new Promise((resolve) => { resolveFetch = () => resolve({ status: 200, ok: true, json: async () => payload }) })
       }
       return Promise.resolve({ status: 200, ok: true, json: async () => payload })
     },
   })
   try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    const panelCmd = h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    const focusLog = []
-    const origInput = {
-      tagName: 'TEXTAREA',
-      isConnected: true,
-      focus: (opts) => focusLog.push({ target: 'composer', opts }),
-    }
-    const dialogEl = {
-      contains: (node) => node === dialogEl,
-      focus: (opts) => focusLog.push({ target: 'dialog', opts }),
-    }
-    const attach = (tree) => {
-      const dlg = h.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dialogEl
-    }
-    h.getDoc().activeElement = origInput
-
-    // Initial closed render + open popover via shortcut -> dialog receives focus({ preventScroll: true })
-    h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    panelCmd.resolve().run()
-    let tree = h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    const dlgNode = h.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-    assert.ok(dlgNode)
-    assert.equal(dlgNode.props.tabIndex, -1)
-    assert.deepEqual(focusLog.at(-1), { target: 'dialog', opts: { preventScroll: true } })
-
-    // 1. Typing 'r', '1', 'a' in external editable element: NO POST, NO preventDefault, auto-closes popover without stealing focus
-    for (const typedKey of ['r', '1', 'a']) {
-      let prevented = false
-      const kd = [...(h.docListeners.get('keydown') || [])][0]
-      assert.ok(kd)
-      kd({ key: typedKey, target: origInput, preventDefault: () => { prevented = true } })
-      assert.equal(prevented, false, `external editable key "${typedKey}" MUST NOT preventDefault`)
-      assert.equal(posted.length, 0, `external editable key "${typedKey}" MUST NOT send POST`)
-      tree = h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-      assert.equal(h.findAll(tree, (n) => n.props?.role === 'dialog').length, 0, `typing "${typedKey}" should auto-close popover`)
-      assert.equal(focusLog.filter((x) => x.target === 'composer').length, 0, 'auto-close on external typing must not call focus()')
-      // Re-open for next key
-      panelCmd.resolve().run()
-      tree = h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    }
-
-    // 2. repeat / shiftKey on '1' / isComposing / modifiers MUST be ignored inside dialog
-    const kdIgnore = [...(h.docListeners.get('keydown') || [])][0]
-    kdIgnore({ key: '1', repeat: true, target: dialogEl, preventDefault() {} })
-    kdIgnore({ key: '1', shiftKey: true, target: dialogEl, preventDefault() {} })
-    kdIgnore({ key: '1', isComposing: true, target: dialogEl, preventDefault() {} })
-    kdIgnore({ key: 'r', ctrlKey: true, target: dialogEl, preventDefault() {} })
-    assert.equal(posted.length, 0)
-    assert.equal(h.findAll(h.render('i1', QuickComp, { sessionId: 's1' }, attach), (n) => n.props?.role === 'dialog').length, 1)
-
-    // 3. Inside dialog: '1' triggers ONE patch, auto-closes, and restores composer focus({ preventScroll: true })
-    let p1Prevented = false
-    kdIgnore({ key: '1', shiftKey: false, target: dialogEl, preventDefault: () => { p1Prevented = true } })
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(p1Prevented, true)
-    assert.deepEqual(posted.at(-1), { preset: 'fast' })
-    tree = h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(h.findAll(tree, (n) => n.props?.role === 'dialog').length, 0)
-    assert.deepEqual(focusLog.at(-1), { target: 'composer', opts: { preventScroll: true } })
-
-    // 4. Inside dialog: 'R' while busy=true is blocked; when idle triggers clearSessions, closes, and skips restore if disconnected
-    panelCmd.resolve().run()
-    h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    pendingPostResolve = 'hold'
-    const kdBusy = [...(h.docListeners.get('keydown') || [])][0]
-    kdBusy({ key: '2', target: dialogEl, preventDefault() {} }) // starts in-flight POST (busy=true)
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(typeof pendingPostResolve, 'function', 'held POST should be in-flight')
-    const countDuringBusy = posted.length
-    // Re-open while busy and try pressing 'R' -> MUST NOT fire second POST
-    panelCmd.resolve().run()
-    h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    const kdWhileBusy = [...(h.docListeners.get('keydown') || [])][0]
-    kdWhileBusy({ key: 'R', shiftKey: true, target: dialogEl, preventDefault() {} })
-    assert.equal(posted.length, countDuringBusy, 'busy=true must block R action')
-    pendingPostResolve()
-    await new Promise((r) => setTimeout(r, 15))
-    origInput.isConnected = false
-    const composerFocusCountBefore = focusLog.filter((x) => x.target === 'composer').length
-    const kdR = [...(h.docListeners.get('keydown') || [])][0]
-    kdR({ key: 'R', shiftKey: true, target: dialogEl, preventDefault() {} })
-    await new Promise((r) => setTimeout(r, 10))
-    assert.deepEqual(posted.at(-1), { action: 'clearSessions' })
-    h.render('i1', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(focusLog.filter((x) => x.target === 'composer').length, composerFocusCountBefore, 'disconnected prevFocus must NOT be focused')
-  } finally {
-    h.restore()
-  }
-})
-
-test('[v3.2.0-polish] shortcuts fallback registers with defaults: {} on host rejection & formatShortcutKeys Win/Linux/macOS', () => {
-  const attempts = []
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => ({ ok: true, config: { preset: 'balanced' }, snapshot: { stats: {}, telemetry: {} } }) }),
-    registerImpl: (cmd, recorded) => {
-      attempts.push({ id: cmd.id, defaults: cmd.defaults })
-      if (Object.keys(cmd.defaults || {}).length > 0) {
-        throw new Error('conflict on non-current platform')
-      }
-      recorded.push(cmd)
-      return () => {}
-    },
-  })
-  try {
-    assert.equal(attempts.length, 4, 'each command should retry once with defaults: {} after initial throw')
-    assert.deepEqual(h.registeredShortcuts.map((c) => c.id), ['auto-thinking.cycle-preset', 'auto-thinking.toggle-panel'])
-    for (const cmd of h.registeredShortcuts) {
-      assert.deepEqual(cmd.defaults, {})
-    }
-    const fmt = h.exports.__card.formatShortcutKeys
-    assert.equal(fmt(['Ctrl', '+', 'Shift', '+', 'E']), 'Ctrl+Shift+E')
-    assert.equal(fmt(['Ctrl', 'Shift', 'E']), 'Ctrl+Shift+E')
-    assert.equal(fmt(['⇧', '⌘', 'E']), '⇧⌘E')
-    assert.equal(fmt(['⌃', '⌥', 'Y']), '⌃⌥Y')
-    assert.equal(fmt(['Ctrl', 'Alt', 'Space']), 'Ctrl+Alt+Space')
-    assert.equal(fmt([]), '')
-  } finally {
-    h.restore()
-  }
-})
-
-test('[v3.2.0-polish] theme tokens, portal fixed positioning (zIndex 1100), absolute fallback & dual-node outside click', async () => {
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 1, cacheProtected: 1, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
-  }
-  const triggerRect = () => ({ left: 100, right: 180, top: 40, bottom: 72, width: 80, height: 32 })
-  const attachTop = (h) => (tree) => {
-    const btn = h.findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-    if (btn?.props?.ref) {
-      btn.props.ref.current = { getBoundingClientRect: triggerRect }
-    }
-  }
-
-  // Case A: Without react-dom -> strictly falls back to position: absolute even when triggerRect is non-zero
-  const hNoPortal = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: { innerWidth: 320, innerHeight: 500 },
-  })
-  try {
-    assert.equal(hNoPortal.clientCode.includes('--dsw-alias-label-accent'), false, 'must replace non-existent --dsw-alias-label-accent')
-    assert.ok(hNoPortal.clientCode.includes('--dsw-alias-state-success-primary'))
-    assert.ok(hNoPortal.clientCode.includes('--dsw-alias-button-primary-fill'))
-    assert.ok(hNoPortal.clientCode.includes('--dsw-alias-label-primary-foreground'))
-    assert.equal(hNoPortal.clientCode.includes('--dsw-alias-bg-overlay'), false, 'must replace --dsw-alias-bg-overlay with --dsw-alias-bg-layer-2')
-    assert.ok(hNoPortal.clientCode.includes('--dsw-alias-bg-layer-2'))
-    assert.ok(hNoPortal.clientCode.includes('--dsw-alias-bg-layer-1'))
-    assert.ok(hNoPortal.clientCode.includes('--dsw-elevation-prominent'))
-
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = hNoPortal.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    const panelCmd = hNoPortal.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    panelCmd.resolve().run()
-
-    const treeAbs = hNoPortal.render('p1', QuickComp, { sessionId: 's1' })
-    const dlgAbs = hNoPortal.findAll(treeAbs, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(dlgAbs.props.style.background, 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, #2c2c2e))')
-    assert.equal(dlgAbs.props.style.position, 'absolute')
-    assert.equal(dlgAbs.props.style.zIndex, 1100)
-    assert.equal(dlgAbs.props.style.width, 'min(286px, calc(100vw - 24px))')
-
-    hNoPortal.render('p1', QuickComp, { sessionId: 's1' }, attachTop(hNoPortal))
-    const treeStillAbs = hNoPortal.render('p1', QuickComp, { sessionId: 's1' }, attachTop(hNoPortal))
-    const dlgStillAbs = hNoPortal.findAll(treeStillAbs, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(dlgStillAbs.props.style.position, 'absolute', 'without react-dom, non-zero triggerRect MUST NOT emit position: fixed')
-    assert.equal(dlgStillAbs.props.style.bottom, 'calc(100% + 8px)')
-    assert.equal(dlgStillAbs.props.style.right, 0)
-  } finally {
-    hNoPortal.restore()
-  }
-
-  // Case B: With react-dom.createPortal but NO document.body -> still strictly falls back to position: absolute
-  const bodylessPortalCalls = []
-  const hNoBody = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: { innerWidth: 320, innerHeight: 500 },
-    reactDom: { createPortal: (node, target) => { bodylessPortalCalls.push({ node, target }); return { type: 'PORTAL', children: [node] } } },
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = hNoBody.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    hNoBody.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel').resolve().run()
-    hNoBody.render('p1', QuickComp, { sessionId: 's1' }, attachTop(hNoBody))
-    const tree = hNoBody.render('p1', QuickComp, { sessionId: 's1' }, attachTop(hNoBody))
-    const dlg = hNoBody.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(dlg.props.style.position, 'absolute')
-    assert.equal(bodylessPortalCalls.length, 0)
-  } finally {
-    hNoBody.restore()
-  }
-
-  // Case C: With react-dom.createPortal + document.body -> Portal + position: fixed + zIndex 1100 + dual-node mousedown guard
-  const portalCalls = []
-  const bodyEl = { nodeName: 'BODY' }
-  const hPortal = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: { innerWidth: 320, innerHeight: 500 },
-    documentOverrides: { body: bodyEl },
-    reactDom: {
-      createPortal: (node, target) => {
-        portalCalls.push({ node, target })
-        return { type: 'PORTAL', props: { target }, children: [node] }
-      },
-    },
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = hPortal.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    hPortal.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel').resolve().run()
-
-    // Zero rect still falls back to absolute inline (no portal)
-    const treeZero = hPortal.render('p1', QuickComp, { sessionId: 's1' })
-    assert.equal(portalCalls.length, 0)
-    assert.equal(hPortal.findAll(treeZero, (n) => n.props?.role === 'dialog')[0].props.style.position, 'absolute')
-
-    const triggerChild = { id: 'trigger-child' }
-    const containerEl = { id: 'container', contains: (n) => n === containerEl || n === triggerChild }
-    const dialogBtnChild = { id: 'dialog-btn-child' }
-    const dialogEl = { id: 'dialog', contains: (n) => n === dialogEl || n === dialogBtnChild }
-    const outsideEl = { id: 'outside' }
-    const attachAll = (tree) => {
-      const containerNode = hPortal.findAll(tree, (n) => n.type === 'div' && n.props?.ref && n.props?.style?.position === 'relative')[0]
-      if (containerNode?.props?.ref) containerNode.props.ref.current = containerEl
-      const btn = hPortal.findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-      if (btn?.props?.ref) btn.props.ref.current = { getBoundingClientRect: triggerRect }
-      const dlg = hPortal.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dialogEl
-    }
-
-    hPortal.render('p1', QuickComp, { sessionId: 's1' }, attachAll)
-    portalCalls.length = 0
-    let treeFixed = hPortal.render('p1', QuickComp, { sessionId: 's1' }, attachAll)
-    assert.equal(portalCalls.length, 1)
-    assert.equal(portalCalls[0].target, bodyEl)
-    const containerDiv = hPortal.findAll(treeFixed, (n) => n.type === 'div' && n.props?.style?.position === 'relative')[0]
-    assert.equal(hPortal.findAll(containerDiv, (n) => n.props?.role === 'dialog').length, 0, 'containerRef MUST NOT duplicate inline popover when portaled')
-    const dlgFixed = portalCalls[0].node
-    assert.equal(dlgFixed.props.style.position, 'fixed')
-    assert.equal(dlgFixed.props.style.zIndex, 1100)
-    assert.equal(dlgFixed.props.style.left, '12px')
-    assert.equal(dlgFixed.props.style.top, '80px')
-
-    // mousedown inside portaled dialogEl child MUST NOT close popover
-    const md = [...(hPortal.docListeners.get('mousedown') || [])][0]
-    assert.ok(md)
-    md({ target: dialogBtnChild })
-    treeFixed = hPortal.render('p1', QuickComp, { sessionId: 's1' }, attachAll)
-    assert.equal(hPortal.findAll(treeFixed, (n) => n.props?.role === 'dialog').length, 1, 'click inside portaled dialog must keep popover open')
-
-    // mousedown inside containerRef child MUST NOT close popover
-    md({ target: triggerChild })
-    treeFixed = hPortal.render('p1', QuickComp, { sessionId: 's1' }, attachAll)
-    assert.equal(hPortal.findAll(treeFixed, (n) => n.props?.role === 'dialog').length, 1, 'click inside containerRef must keep popover open')
-
-    // mousedown on external node DOES close popover
-    md({ target: outsideEl })
-    treeFixed = hPortal.render('p1', QuickComp, { sessionId: 's1' }, attachAll)
-    assert.equal(hPortal.findAll(treeFixed, (n) => n.props?.role === 'dialog').length, 0, 'outside click must close popover')
-  } finally {
-    hPortal.restore()
-  }
-})
-
-test('[v3.2.0-polish] dual QuickComp singleton popover + independent sessions inject + directoryFor retry/available/idle load', async () => {
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 0, cacheProtected: 0, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
-  }
-  let dirReady = false
-  let dirAvailable = true
-  let dirLoadCalls = 0
-  let dirState = {
-    status: 'idle',
-    current: { provider: 'wb', model: 'ds', reasoningEffort: 'high' },
-    groups: [
-      {
-        id: 'wb',
-        models: [{ id: 'ds', reasoning: { efforts: [{ id: 'auto', name: 'Auto' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }],
-      },
-    ],
-  }
-  const fakeDir = {
-    store: { getSnapshot: () => dirState, subscribe: () => () => {} },
-    available: () => dirAvailable,
-    load: async () => { dirLoadCalls++; dirState = { ...dirState, status: 'ready' } },
-    select: async () => {},
-  }
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    injectHandlers: {
-      sessions(cb, effects) {
-        cb({
-          sessions: { subagentAddress: () => undefined },
-          effect(fn) { const c = fn(); if (typeof c === 'function') effects.push(c) },
-        })
-      },
-      modelDirectories(cb, effects) {
-        cb({
-          modelDirectories: {
-            directoryFor: () => {
-              if (!dirReady) throw new Error('session not bound yet')
-              return fakeDir
-            },
-          },
-          effect(fn) { const c = fn(); if (typeof c === 'function') effects.push(c) },
-        })
-      },
-    },
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-
-    // Mount two split-pane instances; directoryFor throws on frame 1
-    let t1 = h.render('pane-1', QuickComp, { sessionId: 'sess-1' })
-    let t2 = h.render('pane-2', QuickComp, { sessionId: 'sess-2' })
-    assert.equal(h.findAll(t1, (n) => n.props?.role === 'dialog').length, 0)
-    assert.equal(h.findAll(t2, (n) => n.props?.role === 'dialog').length, 0)
-    assert.equal((h.docListeners.get('keydown') || new Set()).size, 0)
-
-    // Directory becomes ready on frame 2; clicking pane-1 pill retries directoryFor, triggers idle load(), and renders ONLY 1 dialog + 1 listener
-    dirReady = true
-    const pill1 = h.findAll(t1, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-    pill1.props.onClick()
-    t1 = h.render('pane-1', QuickComp, { sessionId: 'sess-1' })
-    t2 = h.render('pane-2', QuickComp, { sessionId: 'sess-2' })
-    assert.equal(h.findAll(t1, (n) => n.props?.role === 'dialog').length, 1)
-    assert.equal(h.findAll(t2, (n) => n.props?.role === 'dialog').length, 0)
-    assert.equal((h.docListeners.get('keydown') || new Set()).size, 1)
-    assert.equal(dirLoadCalls, 1, 'opening popover with status=idle should call dir.load() once')
-    assert.ok(
-      h.findAll(t1, (n) => n.type === 'button').some((b) => b.children.some((c) => typeof c === 'string' && c.includes('开启 Auto'))),
-      'directoryFor late-ready retry must recover supported=true',
+    // 1. Only plugins.bundle.config:dsh-auto-thinking registered synchronously while GET is still pending
+    assert.deepEqual(
+      h.slotRegistrations.map((r) => r.meta.name + ':' + (r.meta.key || r.meta.id)),
+      ['plugins.bundle.config:dsh-auto-thinking'],
     )
+    assert.deepEqual([...h.injectedServices].sort(), ['locale', 'slots'])
+    assert.deepEqual(Object.keys(h.exports.__card).sort(), ['createDashboardCard', 'createStore', 'pickLabels'])
+    assert.equal(h.clientCode.includes('conversation.input.right'), false)
+    assert.equal(h.clientCode.includes('react-dom'), false)
+    assert.equal(h.clientCode.includes('shortcuts'), false)
+    assert.equal(h.clientCode.includes('modelDirectories'), false)
+    assert.equal(h.clientCode.includes('createQuickButton'), false)
+    assert.equal(h.clientCode.includes('SHORTCUT_IDS'), false)
+    assert.equal(h.clientCode.includes('preset'), false)
 
-    // Switching directly to pane-2 keeps strictly 1 dialog and 1 keydown listener
-    const pill2 = h.findAll(t2, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-    pill2.props.onClick()
-    t1 = h.render('pane-1', QuickComp, { sessionId: 'sess-1' })
-    t2 = h.render('pane-2', QuickComp, { sessionId: 'sess-2' })
-    assert.equal(h.findAll(t1, (n) => n.props?.role === 'dialog').length, 0)
-    assert.equal(h.findAll(t2, (n) => n.props?.role === 'dialog').length, 1)
-    assert.equal((h.docListeners.get('keydown') || new Set()).size, 1)
-
-    // dir.available() === false hides session Auto toggle button even when subagentAddress returns undefined
-    dirAvailable = false
-    dirState = { ...dirState }
-    t2 = h.render('pane-2', QuickComp, { sessionId: 'sess-2' })
-    assert.equal(
-      h.findAll(t2, (n) => n.type === 'button').some((b) => b.children.some((c) => typeof c === 'string' && (c.includes('开启 Auto') || c.includes('切回默认')))),
-      false,
-      'dir.available() === false must hide session Auto toggle',
-    )
-  } finally {
-    h.restore()
-  }
-})
-
-test('[v3.2.0-polish] relative API path "dsh-auto-thinking/api" & custom config.autoLabel in card and popover', async () => {
-  const seenUrls = []
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false, autoLabel: 'SmartThink' },
-    snapshot: {
-      stats: {
-        total: 3,
-        cacheProtected: 2,
-        escalations: 0,
-        recent: [{ ts: 123, model: 'ds-v4', to: 'low', reason: 'coding' }],
-      },
-      telemetry: { totalSamples: 1, observedCacheHitRate: 0.9, totalCachedTokens: 900, totalInputTokens: 1000 },
-    },
-  }
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: async (url) => {
-      seenUrls.push(url)
-      return { status: 200, ok: true, json: async () => payload }
-    },
-  })
-  try {
+    // 2. Resolve fetch and inspect rendered Card tree
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(typeof resolveFetch, 'function')
+    resolveFetch()
     await new Promise((r) => setTimeout(r, 15))
-    const CardComp = h.slotRegistrations.find((r) => r.meta.name === 'plugins.bundle.config').Comp
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
+    for (const u of seenUrls) assert.equal(u, 'dsh-auto-thinking/api')
+
+    const CardComp = h.slotRegistrations[0].Comp
     const cardTree = h.render('card', CardComp, {})
-    const panelCmd = h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    panelCmd.resolve().run()
-    const quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
-    await new Promise((r) => setTimeout(r, 10))
-
-    assert.ok(seenUrls.length >= 1)
-    for (const u of seenUrls) {
-      assert.equal(u, 'dsh-auto-thinking/api', `expected relative API path, got ${u}`)
+    const cardJson = JSON.stringify(cardTree)
+    assert.ok(cardJson.includes('v3.2.1'))
+    assert.ok(cardJson.includes('SmartThink -> low'))
+    assert.ok(cardJson.includes('路由轮次'))
+    assert.ok(cardJson.includes('首轮锁档保缓存'))
+    assert.ok(cardJson.includes('审计日志（5MB 轮转）'))
+    assert.ok(cardJson.includes('清空会话锁档'))
+    // Zero preset buttons or shortcut hints in rendered Card tree
+    for (const forbidden of ['思考预设', '极速', '均衡', '深度', '快捷键', 'Preset', 'Fast', 'Balanced', 'Deep', 'Shortcut']) {
+      assert.equal(cardJson.includes(forbidden), false, 'Card must NOT render ' + forbidden)
     }
-    const cardText = JSON.stringify(cardTree)
-    const quickText = JSON.stringify(quickTree)
-    assert.ok(cardText.includes('SmartThink -> low'), 'dashboard card recent traces must display custom autoLabel')
-    assert.ok(quickText.includes('SmartThink → low'), 'popover mini telemetry must display custom autoLabel')
-  } finally {
-    h.restore()
-  }
-})
-
-// ============================================================================
-// 16. v3.2.0 FINAL FRONTEND PATCH REGRESSION TESTS (RAF, DEFAULT-TO-AUTO FALLBACK, LATE LOCALE)
-// ============================================================================
-test('[v3.2.0-final] initial rAF height calibration (estH=260), internal scroll ignored, external scroll rAF-coalesced & cancelAnimationFrame', async () => {
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 1, cacheProtected: 1, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
-  }
-  let nextRafId = 1
-  const rafQueue = new Map()
-  const cancelledIds = []
-  const bodyEl = { nodeName: 'BODY' }
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: {
-      innerWidth: 1000,
-      innerHeight: 700,
-      requestAnimationFrame: (cb) => {
-        const id = nextRafId++
-        rafQueue.set(id, cb)
-        return id
-      },
-      cancelAnimationFrame: (id) => {
-        cancelledIds.push(id)
-        rafQueue.delete(id)
-      },
-    },
-    documentOverrides: { body: bodyEl },
-    reactDom: {
-      createPortal: (node, target) => ({ type: 'PORTAL', props: { target }, children: [node] }),
-    },
-  })
-  const flushRaf = () => {
-    const entries = [...rafQueue.entries()]
-    rafQueue.clear()
-    for (const [, cb] of entries) cb()
-  }
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    const panelCmd = h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    const dialogInnerChild = { id: 'inner-scroll-child' }
-    let measuredDialogH = 0
-    const dialogEl = {
-      contains: (n) => n === dialogEl || n === dialogInnerChild,
-      getBoundingClientRect: () => ({ height: measuredDialogH }),
-    }
-    const triggerRect = () => ({ left: 400, right: 480, top: 290, bottom: 322, width: 80, height: 32 })
-    const attach = (tree) => {
-      const btn = h.findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-      if (btn?.props?.ref) btn.props.ref.current = { getBoundingClientRect: triggerRect }
-      const dlg = h.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dialogEl
-    }
-
-    // Open -> verify initial rAF is queued and cancelled if closed before next frame
-    panelCmd.resolve().run()
-    h.render('r1', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(rafQueue.size, 1, 'opening popover must queue one initial rAF calibration')
-    const firstInitId = [...rafQueue.keys()][0]
-    panelCmd.resolve().run()
-    h.render('r1', QuickComp, { sessionId: 's1' }, attach)
-    assert.ok(cancelledIds.includes(firstInitId), 'closing popover must cancel pending initial rAF')
-    assert.equal(rafQueue.size, 0)
-
-    // Re-open: frame 1 (pre-layout, height=0) uses estH=260 (spaceAbove=270 >= 260 -> placed ABOVE with bottom set)
-    measuredDialogH = 0
-    panelCmd.resolve().run()
-    h.render('r1', QuickComp, { sessionId: 's1' }, attach)
-    const treeAbove = h.render('r1', QuickComp, { sessionId: 's1' }, attach)
-    const dlgAbove = h.findAll(treeAbove, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(dlgAbove.props.style.position, 'fixed')
-    assert.ok(dlgAbove.props.style.bottom, 'with estH=260 and spaceAbove=270, frame 1 places popover above')
-    assert.equal(dlgAbove.props.style.top, undefined)
-
-    // Layout settles at height=320; flush initial rAF -> re-renders with real height (spaceAbove=270 < 320 && spaceBelow=358 -> flips BELOW!)
-    measuredDialogH = 320
-    flushRaf()
-    const treeBelow = h.render('r1', QuickComp, { sessionId: 's1' }, attach)
-    const dlgBelow = h.findAll(treeBelow, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(dlgBelow.props.style.position, 'fixed')
-    assert.equal(dlgBelow.props.style.top, '330px')
-    assert.equal(dlgBelow.props.style.bottom, undefined)
-
-    // Internal scroll inside dialogEl MUST NOT queue any rAF
-    const scrollListener = [...(h.winListeners.get('scroll') || [])][0]
-    assert.ok(scrollListener)
-    scrollListener({ type: 'scroll', target: dialogEl })
-    scrollListener({ type: 'scroll', target: dialogInnerChild })
-    assert.equal(rafQueue.size, 0, 'scrolling inside dialog must not trigger position recompute')
-
-    // 3 external scroll/resize events in the same frame coalesce into strictly 1 rAF
-    const resizeListener = [...(h.winListeners.get('resize') || [])][0]
-    scrollListener({ type: 'scroll', target: bodyEl })
-    scrollListener({ type: 'scroll', target: bodyEl })
-    resizeListener({ type: 'resize', target: h.getWin() })
-    assert.equal(rafQueue.size, 1, 'multiple external scroll/resize events in same frame must coalesce into 1 rAF')
-    const pendingScrollId = [...rafQueue.keys()][0]
-
-    // Unmount cancels pending coalesced rAF
-    h.unmount('r1')
-    assert.ok(cancelledIds.includes(pendingScrollId), 'effect cleanup must cancel pending scroll rAF')
-    assert.equal(rafQueue.size, 0)
   } finally {
     h.restore()
   }
 
-  // Fallback without requestAnimationFrame: external scroll still works synchronously, internal scroll ignored
-  let syncTriggerTop = 40
-  const hNoRaf = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: { innerWidth: 800, innerHeight: 600 },
-    documentOverrides: { body: bodyEl },
-    reactDom: { createPortal: (node, target) => ({ type: 'PORTAL', props: { target }, children: [node] }) },
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = hNoRaf.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    hNoRaf.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel').resolve().run()
-    const dlgEl = { contains: (n) => n === dlgEl, getBoundingClientRect: () => ({ height: 200 }) }
-    const attachNoRaf = (tree) => {
-      const btn = hNoRaf.findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-      if (btn?.props?.ref) {
-        btn.props.ref.current = { getBoundingClientRect: () => ({ left: 200, right: 280, top: syncTriggerTop, bottom: syncTriggerTop + 32, width: 80, height: 32 }) }
-      }
-      const dlg = hNoRaf.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dlgEl
-    }
-    hNoRaf.render('nr', QuickComp, { sessionId: 's1' }, attachNoRaf)
-    let tree = hNoRaf.render('nr', QuickComp, { sessionId: 's1' }, attachNoRaf)
-    assert.equal(hNoRaf.findAll(tree, (n) => n.props?.role === 'dialog')[0].props.style.top, '80px')
-    syncTriggerTop = 60
-    const sc = [...(hNoRaf.winListeners.get('scroll') || [])][0]
-    sc({ type: 'scroll', target: dlgEl }) // ignored
-    sc({ type: 'scroll', target: bodyEl }) // sync tick
-    tree = hNoRaf.render('nr', QuickComp, { sessionId: 's1' }, attachNoRaf)
-    assert.equal(hNoRaf.findAll(tree, (n) => n.props?.role === 'dialog')[0].props.style.top, '100px')
-  } finally {
-    hNoRaf.restore()
-  }
-})
-
-test('[v3.2.0-final] defaultToAuto: true 切回兜底 selects concrete effort (medium -> high -> low -> first) & hides auto-only models', async () => {
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 0, cacheProtected: 0, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
-  }
-  const cases = [
-    { name: 'prefers Medium over high/low', efforts: [{ id: 'low' }, { id: 'high' }, { id: 'Medium' }, { id: 'auto' }], expected: 'Medium' },
-    { name: 'prefers High when medium absent', efforts: [{ id: 'low' }, { id: 'High' }, { id: 'auto' }], expected: 'High' },
-    { name: 'prefers LOW when medium/high absent', efforts: [{ id: 'off' }, { id: 'LOW' }, { id: 'auto' }], expected: 'LOW' },
-    { name: 'falls back to concreteIds[0]', efforts: [{ id: 'minimal' }, { id: 'auto' }], expected: 'minimal' },
-    { name: 'hides toggle when only auto exists', efforts: [{ id: 'auto' }], expected: null },
-  ]
-  for (const tc of cases) {
-    let dirState = {
-      status: 'ready',
-      current: { provider: 'wb', model: 'm1', reasoningEffort: 'auto' },
-      groups: [
-        {
-          id: 'wb',
-          models: [{ id: 'm1', reasoning: { efforts: tc.efforts, defaultEffort: 'auto' } }],
-        },
-      ],
-    }
-    const selected = []
-    const dir = {
-      store: { getSnapshot: () => dirState, subscribe: () => () => {} },
-      select: async (sel) => { selected.push(sel); dirState = { ...dirState, current: sel } },
-    }
-    const h = createMultiInstanceClientHarness({
-      fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-      injectHandlers: {
-        modelDirectories(cb, effects) {
-          cb({
-            modelDirectories: { directoryFor: () => dir },
-            effect(fn) { const c = fn(); if (typeof c === 'function') effects.push(c) },
-          })
-        },
-      },
+  // 3. 401/403/404 and network errors silently hide (return null)
+  for (const mode of [401, 403, 404, 'throw']) {
+    const hHidden = createClientCardHarness({
+      fetchImpl: () =>
+        mode === 'throw'
+          ? Promise.reject(new Error('offline'))
+          : Promise.resolve({ status: mode, ok: false, json: async () => ({}) }),
     })
     try {
       await new Promise((r) => setTimeout(r, 15))
-      const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-      h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel').resolve().run()
-      let tree = h.render('d', QuickComp, { sessionId: 's1' })
-      const offBtn = h.findAll(tree, (n) => n.type === 'button').find((b) =>
-        b.children.some((c) => typeof c === 'string' && c.includes('切回默认')),
-      )
-      if (tc.expected === null) {
-        assert.equal(offBtn, undefined, tc.name)
-      } else {
-        assert.ok(offBtn, `${tc.name}: toggle button should be rendered`)
-        offBtn.props.onClick()
-        assert.deepEqual(selected.at(-1), { provider: 'wb', model: 'm1', reasoningEffort: tc.expected }, tc.name)
-        tree = h.render('d', QuickComp, { sessionId: 's1' })
-        const onBtn = h.findAll(tree, (n) => n.type === 'button').find((b) =>
-          b.children.some((c) => typeof c === 'string' && c.includes('开启 Auto')),
-        )
-        assert.ok(onBtn, `${tc.name}: isAuto must clear after switching to concrete effort`)
+      const Card = hHidden.slotRegistrations[0].Comp
+      assert.equal(hHidden.render('card', Card, {}), null)
+      await new Promise((r) => setTimeout(r, 15))
+      assert.equal(hHidden.render('card', Card, {}), null)
+    } finally {
+      hHidden.restore()
+    }
+  }
+
+  // 4. Startup probe transient 404/reject self-heals on Card mount when backend recovers, with on-demand timer cleanup
+  for (const failMode of [404, 'throw']) {
+    const prevSetInterval = globalThis.setInterval
+    const prevClearInterval = globalThis.clearInterval
+    const activeIntervals = new Map()
+    let nextTimerId = 1
+    let unrefCalled = false
+    globalThis.setInterval = (fn, ms) => {
+      const id = nextTimerId++
+      activeIntervals.set(id, { fn, ms })
+      return {
+        __id: id,
+        unref() {
+          unrefCalled = true
+        },
+      }
+    }
+    globalThis.clearInterval = (handle) => {
+      if (handle && typeof handle.__id === 'number') activeIntervals.delete(handle.__id)
+    }
+    try {
+      let callCount = 0
+      let backendHealthy = false
+      const hHeal = createClientCardHarness({
+        fetchImpl: () => {
+          callCount++
+          if (!backendHealthy) {
+            return failMode === 'throw'
+              ? Promise.reject(new Error('startup race'))
+              : Promise.resolve({ status: 404, ok: false, json: async () => ({}) })
+          }
+          return Promise.resolve({ status: 200, ok: true, json: async () => payload })
+        },
+      })
+      try {
+        // No global background 30s probeTimer should be registered by apply(ctx)
+        assert.equal(activeIntervals.size, 0, 'apply(ctx) must NOT register a global 30s probeTimer')
+        await new Promise((r) => setTimeout(r, 15))
+        assert.equal(callCount, 1)
+
+        // Backend recovers before user opens plugin details card
+        backendHealthy = true
+        const Card = hHeal.slotRegistrations[0].Comp
+        // First render sees hidden=true (no flash), while mount effect kicks off recovery load()
+        assert.equal(hHeal.render('card', Card, {}), null)
+        assert.equal(activeIntervals.size, 1, 'AutoThinkingCard must register 30s polling interval on mount')
+        const [timerEntry] = [...activeIntervals.values()]
+        assert.equal(timerEntry.ms, 30000)
+        assert.equal(unrefCalled, true)
+
+        await new Promise((r) => setTimeout(r, 15))
+        assert.equal(callCount, 2)
+        const healedTree = JSON.stringify(hHeal.render('card', Card, {}))
+        assert.ok(healedTree.includes('v3.2.1'), 'Card must self-heal after transient ' + failMode)
+        assert.ok(healedTree.includes('路由轮次'))
+
+        // Mounted interval triggers refresh while visible & not loading
+        timerEntry.fn()
+        await new Promise((r) => setTimeout(r, 15))
+        assert.equal(callCount, 3)
+
+        // Unmount clears the interval timer cleanly
+        hHeal.unmount('card')
+        assert.equal(activeIntervals.size, 0, 'unmounting AutoThinkingCard must clear its polling interval')
+      } finally {
+        hHeal.restore()
       }
     } finally {
-      h.restore()
+      globalThis.setInterval = prevSetInterval
+      globalThis.clearInterval = prevClearInterval
     }
   }
 })
 
-test('[v3.2.0-final] late-injected locale triggers bumpServices, updates Card & QuickButton live on zh/en switch, and cleans up', async () => {
+test('[v3.2.1] late-injected locale triggers bumpServices, updates Card live on zh/en switch, and cleans up', async () => {
   const payload = {
     ok: true,
-    version: '3.2.0',
+    version: '3.2.1',
     mode: 'inplace',
     providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
+    config: { lockAfterFirstTurn: true, auditLog: false },
     snapshot: { stats: { total: 1, cacheProtected: 1, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
   }
   let injectLocaleCb = null
   const storeChangeEvents = []
-  const h = createMultiInstanceClientHarness({
+  const h = createClientCardHarness({
     fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
     documentOverrides: { documentElement: { lang: 'en' } },
     onStoreChange: (fiberKey) => storeChangeEvents.push(fiberKey),
@@ -3388,322 +2460,48 @@ test('[v3.2.0-final] late-injected locale triggers bumpServices, updates Card & 
   })
   try {
     await new Promise((r) => setTimeout(r, 15))
-    const CardComp = h.slotRegistrations.find((r) => r.meta.name === 'plugins.bundle.config').Comp
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel').resolve().run()
+    const CardComp = h.slotRegistrations[0].Comp
 
-    // Initial render before locale is injected -> falls back to documentElement.lang ('en')
     let cardTree = h.render('card', CardComp, {})
-    let quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
     assert.ok(JSON.stringify(cardTree).includes('Routed Turns'))
-    assert.ok(JSON.stringify(quickTree).includes('Auto Thinking Preset'))
     assert.equal(typeof injectLocaleCb, 'function')
 
-    // Late-inject locale service (starts at 'zh-CN')
     let activeLocale = 'zh-CN'
     const localeListeners = new Set()
     const localeEffects = []
-    const localeSvc = {
-      getSnapshot: () => ({ active: activeLocale }),
-      subscribe: (fn) => {
-        localeListeners.add(fn)
-        return () => localeListeners.delete(fn)
-      },
-    }
-    storeChangeEvents.length = 0
     injectLocaleCb({
-      locale: localeSvc,
+      locale: {
+        getSnapshot: () => ({ active: activeLocale }),
+        subscribe: (fn) => { localeListeners.add(fn); return () => localeListeners.delete(fn) },
+      },
       effect(fn) {
         const clean = fn()
         if (typeof clean === 'function') localeEffects.push(clean)
       },
     })
-    assert.ok(storeChangeEvents.includes('card'), 'late locale injection must notify Card via bumpServices()')
-    assert.ok(storeChangeEvents.includes('quick'), 'late locale injection must notify QuickButton via bumpServices()')
+    assert.ok(storeChangeEvents.includes('card'))
 
-    // Re-render binds locale subscription and flips both components to Chinese
     cardTree = h.render('card', CardComp, {})
-    quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
-    assert.equal(localeListeners.size, 2, 'Card and QuickButton must both subscribe to late-injected locale store')
+    assert.equal(localeListeners.size, 1)
     assert.ok(JSON.stringify(cardTree).includes('路由轮次'))
-    assert.ok(JSON.stringify(quickTree).includes('Auto 思考预设'))
 
-    // Switch locale zh -> en -> zh
     activeLocale = 'en'
     storeChangeEvents.length = 0
     for (const fn of [...localeListeners]) fn()
     assert.ok(storeChangeEvents.includes('card'))
-    assert.ok(storeChangeEvents.includes('quick'))
-    cardTree = h.render('card', CardComp, {})
-    quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
-    assert.ok(JSON.stringify(cardTree).includes('Routed Turns'))
-    assert.ok(JSON.stringify(quickTree).includes('Auto Thinking Preset'))
+    assert.ok(JSON.stringify(h.render('card', CardComp, {})).includes('Routed Turns'))
 
     activeLocale = 'zh-CN'
     for (const fn of [...localeListeners]) fn()
-    cardTree = h.render('card', CardComp, {})
-    quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
-    assert.ok(JSON.stringify(cardTree).includes('路由轮次'))
-    assert.ok(JSON.stringify(quickTree).includes('Auto 思考预设'))
+    assert.ok(JSON.stringify(h.render('card', CardComp, {})).includes('路由轮次'))
 
-    // Cleanup locale effect -> bumpServices() fires, subscribers detach, falls back to document.documentElement.lang ('en')
     storeChangeEvents.length = 0
     for (const clean of localeEffects) clean()
-    assert.ok(storeChangeEvents.includes('card'), 'locale cleanup must notify Card via bumpServices()')
-    assert.ok(storeChangeEvents.includes('quick'), 'locale cleanup must notify QuickButton via bumpServices()')
-    cardTree = h.render('card', CardComp, {})
-    quickTree = h.render('quick', QuickComp, { sessionId: 's1' })
-    assert.equal(localeListeners.size, 0, 'locale cleanup must detach Card and QuickButton subscriptions')
-    assert.ok(JSON.stringify(cardTree).includes('Routed Turns'))
-    assert.ok(JSON.stringify(quickTree).includes('Auto Thinking Preset'))
+    assert.ok(storeChangeEvents.includes('card'))
+    assert.ok(JSON.stringify(h.render('card', CardComp, {})).includes('Routed Turns'))
+    assert.equal(localeListeners.size, 0)
   } finally {
     h.restore()
-  }
-})
-
-// ============================================================================
-// 17. v3.2.0 STAGE-2A PRE-DEPLOY RENDER TWEAKS (TOKENS, STABLE ROOT, ASYNC RAF, TITLEBAR INSET)
-// ============================================================================
-test('[v3.2.0-stage2a] constant root Fiber type, async height rAF recalibration without focus reset & --dsh-frame-overlay-top inset', async () => {
-  const payload = {
-    ok: true,
-    version: '3.2.0',
-    mode: 'inplace',
-    providers: ['wb'],
-    config: { preset: 'balanced', lockAfterFirstTurn: true, auditLog: false },
-    snapshot: { stats: { total: 1, cacheProtected: 1, escalations: 0, recent: [] }, telemetry: { totalSamples: 0 } },
-  }
-  let resolveFetch = null
-  let dirReady = false
-  let overlayTopCss = '36px'
-  let nextRafId = 1
-  const rafQueue = new Map()
-  const cancelledIds = []
-  const bodyEl = { nodeName: 'BODY' }
-  const docEl = { lang: 'zh-CN' }
-  const fakeDir = {
-    store: {
-      getSnapshot: () => ({
-        status: 'ready',
-        current: { provider: 'wb', model: 'ds', reasoningEffort: 'high' },
-        groups: [
-          {
-            id: 'wb',
-            models: [{ id: 'ds', reasoning: { efforts: [{ id: 'auto', name: 'Auto' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }],
-          },
-        ],
-      }),
-      subscribe: () => () => {},
-    },
-    available: () => true,
-    select: async () => {},
-  }
-  let rect = { left: 400, right: 480, top: 180, bottom: 212, width: 80, height: 32 }
-  let winH = 300
-  const h = createMultiInstanceClientHarness({
-    fetchImpl: () =>
-      new Promise((resolve) => {
-        resolveFetch = () => resolve({ status: 200, ok: true, json: async () => payload })
-      }),
-    windowOverrides: {
-      innerWidth: 1000,
-      innerHeight: winH,
-      getComputedStyle: (el) => ({
-        getPropertyValue: (prop) => (el === docEl && prop === '--dsh-frame-overlay-top' ? overlayTopCss : ''),
-      }),
-      requestAnimationFrame: (cb) => {
-        const id = nextRafId++
-        rafQueue.set(id, cb)
-        return id
-      },
-      cancelAnimationFrame: (id) => {
-        cancelledIds.push(id)
-        rafQueue.delete(id)
-      },
-    },
-    documentOverrides: { body: bodyEl, documentElement: docEl },
-    reactDom: {
-      createPortal: (node, target) => ({ type: 'PORTAL', props: { target }, children: [node] }),
-    },
-    injectHandlers: {
-      modelDirectories(cb, effects) {
-        cb({
-          modelDirectories: {
-            directoryFor: () => (dirReady ? fakeDir : null),
-          },
-          effect(fn) { const c = fn(); if (typeof c === 'function') effects.push(c) },
-        })
-      },
-    },
-  })
-  const flushRaf = () => {
-    const entries = [...rafQueue.entries()]
-    rafQueue.clear()
-    for (const [, cb] of entries) cb()
-  }
-  try {
-    const QuickComp = h.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    const panelCmd = h.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    const focusLog = []
-    const dialogEl = {
-      contains: (n) => n === dialogEl,
-      focus: (opts) => focusLog.push({ target: 'dialog', opts }),
-      getBoundingClientRect: () => ({ height: 220 }),
-    }
-    const attach = (tree) => {
-      const btn = h.findAll(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'dialog')[0]
-      if (btn?.props?.ref) btn.props.ref.current = { getBoundingClientRect: () => rect }
-      const dlg = h.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dialogEl
-    }
-
-    // 1. Open before snap.data loads -> root is Fragment, initial rAF queued, dialog focused once
-    panelCmd.resolve().run()
-    await new Promise((r) => setTimeout(r, 10))
-    assert.equal(typeof resolveFetch, 'function', 'fetch should be in flight while loading')
-    h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    const treeLoading = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(typeof treeLoading.type, 'symbol', 'open portal root must be React.Fragment')
-    assert.equal(rafQueue.size, 1, 'opening popover queues initial rAF')
-    const focusCountAfterOpen = focusLog.length
-    assert.equal(focusCountAfterOpen, 1)
-    assert.equal(h.findAll(treeLoading, (n) => n.props?.role === 'dialog')[0].props.style.background, 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, #2c2c2e))')
-    flushRaf()
-
-    // 2. snap.data finishes loading asynchronously -> queues an extra rAF WITHOUT re-calling focus()
-    resolveFetch()
-    await new Promise((r) => setTimeout(r, 20))
-    const treeDataLoaded = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(treeDataLoaded.type, treeLoading.type, 'root Fiber type must stay constant after data loads')
-    assert.equal(rafQueue.size, 1, 'snap.data transition null -> loaded must schedule extra rAF recalibration')
-    assert.equal(focusLog.length, focusCountAfterOpen, 'async data load must NOT steal or reset focus')
-    flushRaf()
-
-    // 3. Open closed tree & verify zero-rect inline open share exact same root Fiber type
-    const closedTree = (() => {
-      panelCmd.resolve().run()
-      return h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    })()
-    assert.equal(closedTree.type, treeLoading.type, 'closed root Fiber type must match open portal root Fiber type')
-    assert.equal(closedTree.children[0].type, 'div', 'containerNode stays at Fragment child[0] when closed')
-    assert.equal(closedTree.children[1], null, 'portal slot is null when closed')
-
-    // Verify zero-rect inline open also shares the exact same root Fiber type
-    const savedRect = rect
-    rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
-    panelCmd.resolve().run()
-    const inlineOpenTree = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(inlineOpenTree.type, closedTree.type, 'non-portal inline open root Fiber type must match closed & portal root')
-    assert.equal(inlineOpenTree.children[1], null)
-    rect = savedRect
-    flushRaf()
-
-    // Check --dsh-frame-overlay-top: 36px upward maxHeight (spaceAbove = 180 - 8 - 36 = 136)
-    h.getWin().innerHeight = 300
-    const upTree = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    const upDlg = h.findAll(upTree, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(upDlg.props.style.position, 'fixed')
-    assert.equal(upDlg.props.style.maxHeight, '136px', 'spaceAbove must subtract --dsh-frame-overlay-top (36px)')
-
-    // Verify containerNode has zero duplicated dialog when portaled
-    assert.equal(h.findAll(upTree.children[0], (n) => n.props?.role === 'dialog').length, 0)
-    assert.equal(upTree.children[1].type, 'PORTAL')
-
-    // Downward clamp uses topMargin=36px (rect.bottom=20 -> 28 < 36 -> top: 36px)
-    rect = { left: 400, right: 480, top: 0, bottom: 20, width: 80, height: 20 }
-    const downTree = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    const downDlg = h.findAll(downTree, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(downDlg.props.style.top, '36px', 'downward top must clamp to --dsh-frame-overlay-top (36px)')
-
-    // Bottom margin stays 12px when upward trigger is below viewport
-    rect = { left: 400, right: 480, top: 310, bottom: 342, width: 80, height: 32 }
-    const bottomTree = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    const bottomDlg = h.findAll(bottomTree, (n) => n.props?.role === 'dialog')[0]
-    assert.equal(bottomDlg.props.style.bottom, '12px', 'bottom margin must stay 12px')
-
-    // Invalid/empty --dsh-frame-overlay-top falls back safely to 12px
-    overlayTopCss = 'invalid'
-    rect = { left: 400, right: 480, top: 180, bottom: 212, width: 80, height: 32 }
-    const fallbackTree = h.render('s2a', QuickComp, { sessionId: 's1' }, attach)
-    assert.equal(h.findAll(fallbackTree, (n) => n.props?.role === 'dialog')[0].props.style.maxHeight, '160px')
-  } finally {
-    h.restore()
-  }
-
-  // Verify live sessionAuto.supported flip (false -> true) while already open triggers an extra rAF without resetting focus
-  let liveDirReady = false
-  let liveListeners = new Set()
-  let liveDirState = {
-    status: 'ready',
-    current: null,
-    groups: [
-      {
-        id: 'wb',
-        models: [{ id: 'ds', reasoning: { efforts: [{ id: 'auto', name: 'Auto' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }],
-      },
-    ],
-  }
-  const liveDir = {
-    store: {
-      getSnapshot: () => liveDirState,
-      subscribe: (fn) => { liveListeners.add(fn); return () => liveListeners.delete(fn) },
-    },
-    available: () => liveDirReady,
-    select: async () => {},
-  }
-  const rafQueue2 = new Map()
-  const cancelled2 = []
-  let seq2 = 1
-  const h2 = createMultiInstanceClientHarness({
-    fetchImpl: async () => ({ status: 200, ok: true, json: async () => payload }),
-    windowOverrides: {
-      innerWidth: 1000,
-      innerHeight: 600,
-      requestAnimationFrame: (cb) => { const id = seq2++; rafQueue2.set(id, cb); return id },
-      cancelAnimationFrame: (id) => { cancelled2.push(id); rafQueue2.delete(id) },
-    },
-    documentOverrides: { body: bodyEl, documentElement: docEl },
-    reactDom: { createPortal: (node, target) => ({ type: 'PORTAL', props: { target }, children: [node] }) },
-    injectHandlers: {
-      modelDirectories(cb, effects) {
-        cb({
-          modelDirectories: { directoryFor: () => liveDir },
-          effect(fn) { const c = fn(); if (typeof c === 'function') effects.push(c) },
-        })
-      },
-    },
-  })
-  try {
-    await new Promise((r) => setTimeout(r, 15))
-    const QuickComp = h2.slotRegistrations.find((r) => r.meta.name === 'conversation.input.right').Comp
-    const panelCmd = h2.registeredShortcuts.find((s) => s.id === 'auto-thinking.toggle-panel')
-    const focusLog2 = []
-    const dlgEl2 = { contains: (n) => n === dlgEl2, focus: () => focusLog2.push('dialog') }
-    const attach2 = (tree) => {
-      const dlg = h2.findAll(tree, (n) => n.props?.role === 'dialog')[0]
-      if (dlg?.props?.ref) dlg.props.ref.current = dlgEl2
-    }
-    panelCmd.resolve().run()
-    h2.render('l2', QuickComp, { sessionId: 's1' }, attach2)
-    h2.render('l2', QuickComp, { sessionId: 's1' }, attach2)
-    assert.equal(rafQueue2.size, 1)
-    assert.equal(focusLog2.length, 1)
-    for (const [, cb] of [...rafQueue2.entries()]) cb()
-    rafQueue2.clear()
-
-    // Flip sessionAuto.supported false -> true while popover remains open
-    liveDirReady = true
-    liveDirState = { ...liveDirState, current: { provider: 'wb', model: 'ds', reasoningEffort: 'high' } }
-    for (const fn of [...liveListeners]) fn()
-    h2.render('l2', QuickComp, { sessionId: 's1' }, attach2)
-    assert.equal(rafQueue2.size, 1, 'sessionAuto.supported false -> true while open must trigger extra rAF calibration')
-    assert.equal(focusLog2.length, 1, 'sessionAuto.supported flip must NOT disturb focus')
-    const pendingId = [...rafQueue2.keys()][0]
-    panelCmd.resolve().run()
-    h2.render('l2', QuickComp, { sessionId: 's1' }, attach2)
-    assert.ok(cancelled2.includes(pendingId), 'closing popover cancels pending recalibration rAF')
-  } finally {
-    h2.restore()
   }
 })
 

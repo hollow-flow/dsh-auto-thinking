@@ -1,4 +1,4 @@
-// dsh/index.js v3.2.0 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
+// dsh/index.js v3.2.1 — Native Zero-Dependency DeepSeek Harness (DSH) Cordis Plugin
 //
 // In-Place Mode (DEFAULT, mode: 'inplace'):
 //   Reads DSH's internal `llm.adapters` Map and wraps each eligible provider adapter's
@@ -10,12 +10,12 @@
 //   If a future DSH version no longer exposes `llm.adapters` as a Map, logs a warning and stays
 //   inactive (never silently spawns duplicate groups unless `mode: 'sibling'` is explicitly configured).
 //
-// v3.2.0 highlights:
+// v3.2.1 highlights:
 // - Clean `Auto` label (no `(KV-Aware)` suffix; customizable via `config.autoLabel`).
+// - Pure fully automatic `Auto` experience (no manual presets, composer quick pill, or shortcuts).
 // - Cross-model stale `'auto'` crash guard on 0/1-effort models in `prepareCall`.
 // - Zero-copy streaming usage side-channel telemetry (`router.recordOutcome(...)`, inplace + sibling).
-// - Loopback-socket + DSH connection-auth fenced `/dsh-auto-thinking/api` route for `dsh/client.js`.
-// - Composer quick pill + popover + customizable native keyboard shortcuts (no `/thinking` slash command).
+// - Loopback-socket + DSH connection-auth fenced `/dsh-auto-thinking/api` route for plugin-page telemetry/toggles.
 //
 // Optional Sibling Mode (explicit opt-in via `mode: 'sibling'`):
 //   Mounts separate `<Provider> (Auto Effort)` wrapper groups via `llm.registerAdapter`.
@@ -34,17 +34,16 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createAdaptiveRouter, PRESETS } from '../src/adaptive-effort.mjs'
+import { createAdaptiveRouter } from '../src/adaptive-effort.mjs'
 import { extractSupportedEffortIds, mapLogicalEffortToSupported } from '../src/effort-map.mjs'
 
 export const name = 'dsh-auto-thinking'
 export const inject = ['llm']
 
-const PLUGIN_VERSION = '3.2.0'
+const PLUGIN_VERSION = '3.2.1'
 const API_ROUTE_PATH = '/dsh-auto-thinking/api'
 const API_MAX_BODY_BYTES = 16 * 1024
 const LOOPBACK_REFUSAL = 'request refused: this route answers same-origin loopback only'
-const VALID_PRESETS = new Set(Object.keys(PRESETS))
 
 export const KV_WRAPPED_SYMBOL = Symbol.for('kv-router.wrapped')
 export const KV_INPLACE_SYMBOL = Symbol.for('kv-router.inplace-decorated')
@@ -282,6 +281,7 @@ function updateAdaptiveConfigFile(configDir, patch, router = null) {
     existing = {}
   }
   const next = { ...existing, ...patch }
+  delete next.preset
   fs.mkdirSync(configDir, { recursive: true })
   const tmpPath = `${cfgPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
   fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2) + '\n', 'utf8')
@@ -356,7 +356,6 @@ function buildApiPayload(runtimeState, extra = null) {
     mode: runtimeState.handle?.mode || 'inactive',
     providers: getEnhancedProviders(runtimeState.handle),
     config: {
-      preset: cfg.preset || 'balanced',
       lockAfterFirstTurn: cfg.lockAfterFirstTurn !== false,
       auditLog: runtimeState.auditEmitter.isEnabled(),
       autoLabel: typeof rawLabel === 'string' && rawLabel.trim() !== '' ? rawLabel.trim() : DEFAULT_AUTO_LABEL,
@@ -425,12 +424,8 @@ function registerStatusApiRoute(scope, runtimeState) {
 
         const patch = {}
         if (Object.hasOwn(body, 'preset')) {
-          const p = typeof body.preset === 'string' ? body.preset.trim().toLowerCase() : ''
-          if (!VALID_PRESETS.has(p)) {
-            send(400, { error: 'invalid preset; expected fast, balanced, or deep' })
-            return
-          }
-          patch.preset = p
+          send(400, { error: 'preset has been removed in v3.2.1; only lockAfterFirstTurn, auditLog, and action: "clearSessions" are supported' })
+          return
         }
         if (Object.hasOwn(body, 'lockAfterFirstTurn')) {
           if (typeof body.lockAfterFirstTurn !== 'boolean') {
@@ -1599,7 +1594,6 @@ export {
   classifyShortPrompt,
   stripAutoSuffix,
   detectUserRetryFeedback,
-  PRESETS,
 } from '../src/adaptive-effort.mjs'
 export { mapLogicalEffortToSupported, extractSupportedEffortIds } from '../src/effort-map.mjs'
 export { adaptHttpRequest, detectProtocol, parseGeminiRequestUrl } from '../src/provider-adapters.mjs'

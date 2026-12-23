@@ -3,7 +3,7 @@ name: dsh-auto-thinking
 description: KV-cache-aware adaptive reasoning-effort router and anti-overthinking kit for DeepSeek Harness (DSH), OpenAI GPT/o-series, Anthropic Claude, Google Gemini, DeepSeek, Kimi, Qwen, GLM, and custom APIs. Use when the user wants to stop overthinking latency, add an Auto effort level in DSH for configured API providers, probe upstream KV cache bucket isolation, or run the opt-in multi-protocol proxy.
 ---
 
-# KV-Aware Adaptive Effort Router (v3.2.0)
+# KV-Aware Adaptive Effort Router (v3.2.1)
 
 Reduce overthinking latency on simple questions while protecting KV Prefix Cache hit rates via **lock-after-first-turn** routing — across DSH providers and 4 HTTP protocols, with strict opt-in semantics so manual effort choices are respected.
 
@@ -15,7 +15,7 @@ Reduce overthinking latency on simple questions while protecting KV Prefix Cache
    - **DSH Desktop**: Plugins → Add Plugin → `github:hollow-flow/dsh-auto-thinking` (or local folder) → Enable & reload.
 2. Behavior after reload (default **In-Place Mode**):
    - Reads DSH's internal `llm.adapters` `Map` and wraps eligible provider adapter instances' `resolveModel` / `prepareCall` / `stream` methods in memory (does **NOT** patch `llm.registerAdapter`, and never modifies external bridge files on disk such as `WorkBuddyBridge/server.mjs`). Adds clean **`Auto`** (customizable via `config.autoLabel`) directly into existing models with **ZERO duplicate `(Auto Effort)` groups** and **ZERO `@liustack/modlens` group duplication**.
-   - Includes a cross-model stale `'auto'` crash guard in `prepareCall` for 0/1-effort models, zero-copy streaming usage telemetry (`recordOutcome` across both `inplace` and `sibling` modes, properly summing DSH `TokenUsage` `inputTokens + cacheReadTokens + cacheWriteTokens`), a composer quick pill + popover (`conversation.input.right`, single keys `1`/`2`/`3`/`R`/`Esc`, one-click session `Auto` toggle via optional `modelDirectories`), native customizable shortcuts (`auto-thinking.cycle-preset` `Ctrl+Shift+E` / `auto-thinking.toggle-panel` `Ctrl+Shift+Y`, Web Win/macOS `Ctrl+Alt+E`/`Ctrl+Alt+Y`, Linux omitted), plugin detail cockpit (`plugins.bundle.config`), and auth + loopback-socket fenced `/dsh-auto-thinking/api` (no `/thinking` slash command).
+   - Includes a cross-model stale `'auto'` crash guard in `prepareCall` for 0/1-effort models, zero-copy streaming usage telemetry (`recordOutcome` across both `inplace` and `sibling` modes, properly summing DSH `TokenUsage` `inputTokens + cacheReadTokens + cacheWriteTokens`), a minimalist read-only telemetry and troubleshooting card on the plugin detail page (`plugins.bundle.config`, with Turn-1 lock, audit log toggle, and clear session locks), and auth + loopback-socket fenced `/dsh-auto-thinking/api` (no manual presets, composer quick pill, shortcuts, or `/thinking` slash command).
    - If a future DSH version hides `llm.adapters`, logs a warning and stays inactive instead of silently creating duplicate groups (explicit `mode: 'sibling'` required for separate groups).
    - Preserves each model's original `defaultEffort` (`defaultToAuto: false` by default) so `Default` / `Off` / `Low` / `High` / `Max` remain untouched. Selecting `Default` or any manual level passes the exact `options` object verbatim.
    - Auxiliary calls (`options.purpose` set, e.g. `session-title`, `compaction`) bypass routing cleanly, and literal `'auto'` is hard-gated from ever leaving DSH.
@@ -47,4 +47,4 @@ node bin/kv-probe.mjs --base-url https://your-provider/v1 --model your-model --a
 ## Companion Rules & Verification
 1. Optionally merge `rules/AGENTS.md` into `~/.dsh/AGENTS.md` for concise simple replies.
 2. Run `npm test` and verify all suites pass (`tests/v3-suite.test.mjs`, `tests/router.test.mjs`, `tests/repro-v301.test.mjs`).
-3. Verify `GET http://127.0.0.1:18778/v1/adaptive` (proxy mode) or verify `Auto` at the top of the DSH effort selector, test the composer quick pill (`Ctrl+Shift+Y` / `Ctrl+Shift+E`), and optionally check `~/.dsh/kv-router-dsh.log` when `auditLog: true` (plugin mode).
+3. Verify `GET http://127.0.0.1:18778/v1/adaptive` (proxy mode) or verify `Auto` at the top of the DSH effort selector, inspect live telemetry in **Plugins → `dsh-auto-thinking`**, and optionally check `~/.dsh/kv-router-dsh.log` when `auditLog: true` (plugin mode).

@@ -1966,34 +1966,40 @@ test('[v3.2.0 #2] cross-model stale "auto" crash guard on 0/1-effort models pres
   dispose()
 })
 
-test('[v3.2.0 #3] presets (fast/balanced/deep + explicit override) & kv_long_init_deep vs [R5/F6] low floor', () => {
-  // Preset fast: shortCodingEffort=none, deepEffort=medium
-  const rFast = R({ preset: 'fast' })
-  assert.equal(rFast.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'none')
-  assert.equal(
-    rFast.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
-    'medium',
-  )
+test('[v3.2.1 #3] legacy preset field ignored safely, explicit low-level overrides work & kv_long_init_deep vs [R5/F6] low floor', () => {
+  // Legacy adaptive-effort.json containing stale `"preset": "fast"` or `"preset": "deep"` MUST NOT override defaults
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kv-legacy-preset-'))
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'adaptive-effort.json'), JSON.stringify({ preset: 'fast' }), 'utf8')
+    const rLegacyFast = createAdaptiveRouter(tmpDir)
+    assert.equal('preset' in rLegacyFast.getConfig(), false)
+    assert.equal(rLegacyFast.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'low')
+    assert.equal(
+      rLegacyFast.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+      'high',
+    )
 
-  // Explicit field overrides preset
-  const rFastOverride = R({ preset: 'fast', shortCodingEffort: 'low', deepEffort: 'high' })
-  assert.equal(
-    rFastOverride.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort,
-    'low',
-  )
-  assert.equal(
-    rFastOverride.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
-    'high',
-  )
+    // Explicit low-level fields continue to apply even when legacy `preset` is present on disk
+    fs.writeFileSync(
+      path.join(tmpDir, 'adaptive-effort.json'),
+      JSON.stringify({ preset: 'fast', shortCodingEffort: 'medium', deepEffort: 'high' }),
+      'utf8',
+    )
+    const rExplicit = createAdaptiveRouter(tmpDir)
+    assert.equal('preset' in rExplicit.getConfig(), false)
+    assert.equal(rExplicit.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'medium')
+    assert.equal(
+      rExplicit.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
+      'high',
+    )
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 
-  // Preset deep: shortSimpleEffort=none, shortCodingEffort=medium, deepEffort=high
-  const rDeep = R({ preset: 'deep' })
-  assert.equal(rDeep.route({ model: 'm', messages: [{ role: 'user', content: 'Redis 默认端口是多少？' }] }, { forceAuto: true }).effort, 'none')
-  assert.equal(rDeep.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'medium')
-  assert.equal(
-    rDeep.route({ model: 'm', messages: [{ role: 'user', content: '设计分布式限流熔断状态机架构，兼顾幂等高可用' }] }, { forceAuto: true }).effort,
-    'high',
-  )
+  // Inline legacy `preset` is also ignored without affecting standard defaults
+  const rInline = R({ preset: 'fast' })
+  assert.equal('preset' in rInline.getConfig(), false)
+  assert.equal(rInline.route({ model: 'm', messages: [{ role: 'user', content: '帮我写一个防抖函数' }] }, { forceAuto: true }).effort, 'low')
 
   // Large context (120k system) Turn 1 complex -> kv_long_init_deep (high), Turn 2 -> kv_cache_sticky (high)
   const rLong = R()
@@ -2226,32 +2232,42 @@ test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinkin
     assert.equal((await callRoute('GET', { host: '127.0.0.1:3000', 'sec-fetch-site': 'cross-site' })).status, 403)
     // Cross-origin Origin -> 403
     assert.equal((await callRoute('GET', { host: '127.0.0.1:3000', origin: 'https://evil.example' })).status, 403)
-    // Valid loopback GET -> 200
+    // Valid loopback GET -> 200 (v3.2.1: no `preset` field in config)
     const g = await callRoute('GET', { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' })
     assert.equal(g.status, 200)
-    assert.equal(g.json.version, '3.2.0')
-    assert.equal(g.json.config.preset, 'balanced')
+    assert.equal(g.json.version, '3.2.1')
+    assert.deepEqual(Object.keys(g.json.config).sort(), ['auditLog', 'autoLabel', 'defaultToAuto', 'lockAfterFirstTurn'])
 
     // IPv6 loopback GET -> 200
     assert.equal((await callRoute('GET', { host: '[::1]:3000' }, '', '::1')).status, 200)
 
+    // POST containing removed `preset` field -> 400 JSON error (and nothing written to disk)
+    const rejected = await callRoute(
+      'POST',
+      { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' },
+      JSON.stringify({ preset: 'fast' }),
+    )
+    assert.equal(rejected.status, 400)
+    assert.match(String(rejected.json?.error || ''), /preset/i)
+    assert.equal(fs.existsSync(path.join(tmpDir, 'adaptive-effort.json')), false)
+
     // Payload > 16KB -> 413
-    const huge = JSON.stringify({ preset: 'deep', pad: 'x'.repeat(17 * 1024) })
+    const huge = JSON.stringify({ lockAfterFirstTurn: false, pad: 'x'.repeat(17 * 1024) })
     assert.equal((await callRoute('POST', { host: '127.0.0.1:3000' }, huge)).status, 413)
 
-    // Whitelisted config update + clearSessions -> 200 & persisted
+    // Whitelisted config update + clearSessions -> 200 & persisted (no `preset`)
     const p = await callRoute(
       'POST',
       { host: 'localhost:3000', origin: 'http://localhost:3000' },
-      JSON.stringify({ preset: 'deep', lockAfterFirstTurn: false, auditLog: true, ignoredSecret: 'nope', action: 'clearSessions' }),
+      JSON.stringify({ lockAfterFirstTurn: false, auditLog: true, ignoredSecret: 'nope', action: 'clearSessions' }),
     )
     assert.equal(p.status, 200)
     assert.equal(p.json.cleared, true)
-    assert.equal(p.json.config.preset, 'deep')
+    assert.equal('preset' in p.json.config, false)
     assert.equal(p.json.config.lockAfterFirstTurn, false)
     assert.equal(p.json.config.auditLog, true)
     const persisted = JSON.parse(fs.readFileSync(path.join(tmpDir, 'adaptive-effort.json'), 'utf8'))
-    assert.equal(persisted.preset, 'deep')
+    assert.equal('preset' in persisted, false)
     assert.equal(persisted.lockAfterFirstTurn, false)
     assert.equal(persisted.auditLog, true)
     assert.equal('ignoredSecret' in persisted, false)
@@ -2260,11 +2276,12 @@ test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinkin
     for (const fn of effects) fn()
     assert.equal(routeDisposed, true)
 
-    // Verify dsh/client.js registers both real official slots synchronously (no settings.plugin.item)
+    // Verify dsh/client.js registers ONLY plugins.bundle.config:dsh-auto-thinking synchronously
     const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dsh', 'client.js'), 'utf8')
     const runClient = async (fetchStatus) => {
       let loadedMod = null
       const registeredSlots = []
+      const injectedServices = []
       const cleanups = []
       const prevWindow = globalThis.window
       const prevFetch = globalThis.fetch
@@ -2273,17 +2290,22 @@ test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinkin
       try {
         new Function(clientCode)()
         assert.equal(loadedMod.id, 'dsh-auto-thinking')
-        const exports = loadedMod.factory(() => ({
-          createElement: () => null,
-          useState: (v) => [v, () => {}],
-          useEffect: () => {},
-          useCallback: (fn) => fn,
-          useMemo: (fn) => fn(),
-          useRef: (v) => ({ current: v }),
-        }))
+        const exports = loadedMod.factory((id) => {
+          if (id !== 'react') throw new Error(`Unexpected require: ${id}`)
+          return {
+            createElement: () => null,
+            useState: (v) => [v, () => {}],
+            useEffect: () => {},
+            useCallback: (fn) => fn,
+            useMemo: (fn) => fn(),
+            useRef: (v) => ({ current: v }),
+          }
+        })
+        assert.deepEqual(Object.keys(exports.__card).sort(), ['createDashboardCard', 'createStore', 'pickLabels'])
         exports.apply({
           effect: (fn) => { const c = fn(); if (typeof c === 'function') cleanups.push(c) },
           inject: (svcs, cb) => {
+            injectedServices.push(...svcs)
             if (svcs.includes('slots')) {
               cb({
                 slots: {
@@ -2299,7 +2321,8 @@ test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinkin
         await new Promise((r) => setTimeout(r, 15))
         return {
           slots: registeredSlots.map((s) => `${s.meta.name}:${s.meta.key || s.meta.id}`).sort(),
-          rendered: registeredSlots.map((s) => s.Comp({ sessionId: 's1' })),
+          injectedServices: injectedServices.sort(),
+          rendered: registeredSlots.map((s) => s.Comp({})),
         }
       } finally {
         for (const fn of cleanups) fn()
@@ -2308,13 +2331,15 @@ test('[v3.2.0 #6] no /thinking command, loopback-socket fenced /dsh-auto-thinkin
       }
     }
     const okRes = await runClient(200)
-    assert.deepEqual(okRes.slots, ['conversation.input.right:dsh-auto-thinking-quick', 'plugins.bundle.config:dsh-auto-thinking'])
+    assert.deepEqual(okRes.slots, ['plugins.bundle.config:dsh-auto-thinking'])
+    assert.deepEqual(okRes.injectedServices, ['locale', 'slots'])
     const denied401 = await runClient(401)
-    assert.deepEqual(denied401.slots, ['conversation.input.right:dsh-auto-thinking-quick', 'plugins.bundle.config:dsh-auto-thinking'])
+    assert.deepEqual(denied401.slots, ['plugins.bundle.config:dsh-auto-thinking'])
+    assert.deepEqual(denied401.rendered, [null])
     const denied403 = await runClient(403)
-    assert.deepEqual(denied403.rendered, [null, null])
+    assert.deepEqual(denied403.rendered, [null])
     const denied404 = await runClient(404)
-    assert.deepEqual(denied404.rendered, [null, null])
+    assert.deepEqual(denied404.rendered, [null])
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
